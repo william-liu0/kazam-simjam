@@ -575,43 +575,29 @@ for, and decisions that need a name for what the cameras see. In the order we wo
 
 ## What can go wrong
 
-- **The first start takes minutes.** Isaac loads the estate and builds its shaders. Wait until the cards are free
-  of errors before sending `run`.
-- **The run is slow in wall-clock time.** Every open camera stream costs render time. With all five cameras
-  streaming, the simulator ran at 0.25 to 0.4 times real time on our machine, and a 209 s mission took 12.5
-  minutes; with one or two streams it ran at about real time. Results do not change, because the test keeps the
-  simulator's clock. Open `chase-cam` (and `scene-cam`) only, and close streams you are not watching.
+- **The simulation is not running, or the cards show errors.** Start it from the Viam app (step 4 of
+  [Run it](#run-it)) and wait until every card is free of errors: the first start takes minutes while Isaac loads
+  the estate and builds its shaders. Outside the `hackathons` organization the config has no `keep-sim-running`
+  fragment, so a cloud simulation stops after 60 minutes with no movement; start it again the same way.
+- **The run is slow in wall-clock time.** Every open camera stream costs render time: with all five streaming, a
+  209 s mission took 12.5 minutes on our machine instead of a little under four. The result does not change,
+  because the test keeps the simulator's clock. Open `chase-cam` only, and close streams you are not watching.
+- **A run is already going.** `run`, `reset` and `grow` then answer that a run is in progress. Follow it with
+  `{"command": "status"}`, or end it with `{"command": "stop"}` (it is graded as failed).
+- **A run fails.** That is a real result. Read `summary`, `metrics.failed_criteria` and `metrics.timeline`, then
+  replay the layout with `{"command": "run", "seed": <seed from metrics>}`. A failed pick on its own does not fail
+  the run: the mower raises its deck over that piece, and `metrics.pickup_failures` names it.
 - **The simulator does not boot at all.** A prop whose `usd_path` names a file that is not in
   `kazam-estate-assets` stops the whole world from booting, not just that prop. Upload the full set:
   `scripts/upload_assets.py` refuses to upload when a file the config needs is missing, unless you pass
   `--allow-partial`.
 - **You changed the world's props or packages and nothing changed.** Save the config, wait about ten seconds, then
-  restart the Isaac module: `viam module restart --part-id <part id> --id viam-labs:isaac-sim`. A restart sent in
-  the same second as the save came up with the old scene, and a camera whose size had changed then reported that
-  it "requires a module restart". The world is ready about 40 seconds after the restart. Get the part ID with
-  `viam machines part list --machine=<machine id>`.
-- **The first reset after a restart is slower.** When the `hackathons:kazam` module or the service restarts, it
-  cannot know how the last run left the lawn, so its first `reset` raises all 90 grass props.
-- **Saving the config resets the scene.** The mower and arm go home and moves in flight fail. Do not edit the
-  config during a run.
+  restart the Isaac module: `viam module restart --part-id <part id> --id viam-labs:isaac-sim`. The world is ready
+  about 40 seconds later. Get the part ID with `viam machines part list --machine=<machine id>`. Saving a config
+  also resets the scene, so never save one during a run.
 - **A command sent with the CLI or an SDK times out** (`Context deadline exceeded`, or "host appears to be
-  offline"). The cloud machine sits behind a strict NAT, and now and then a new connection to it fails; about one
-  in thirty of our CLI calls did. Send the command again. After a `run` that timed out, send `status` first: the
-  run may have started. The Viam app keeps one connection open, so it is affected less.
-- **A package cannot be downloaded.** Your organization cannot read the `hackathons` copy, and never will: upload
-  your own (step 2 of [Run it](#run-it)).
-- **The `fragments` entry fails.** It is a `hackathons` fragment that keeps the cloud simulation from idling out.
-  Outside that organization, delete the `fragments` entry.
-- **The tool is not drawn on the wrist.** The `reset` reply then has a `tool_usd_error`. The run does not need the
-  drawing: the picker is the `trim-tool` gripper and trimming is graded from the tool tip.
-- **The grass does not move.** The run goes on without it and says why in `metrics.grass_error` (for example a
-  scene without the grass props). Coverage is graded the same way.
-- **A piece slides off the roof.** Without the `tray_clamps` attribute (or the three `tray-clamp` components) the
-  stick and stone creep off the roof while the mower drives, and the run fails on debris.
-- **A run fails.** That is a real result. Read `summary`, `metrics.failed_criteria` and `metrics.timeline`, then
-  replay the layout with `{"command": "run", "seed": <seed from metrics>}`.
-- **A pick fails.** The run still passes if the mower raises its deck over that piece; `metrics.pickup_failures`
-  names it.
+  offline"). Now and then a new connection to the cloud machine fails; about one in thirty of our CLI calls did.
+  Send it again. After a `run` that timed out, send `status` first: the run may have started.
 
 ## Assets
 
