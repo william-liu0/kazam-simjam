@@ -1,89 +1,200 @@
-# Kazam: randomized pick-and-place test for a Lite6 in Isaac Sim
+# Kazam: an autonomous lawn mower that stops for children, dogs and debris
 
-A UFactory Lite6 with its gripper stands next to a blue bin. Every `reset` drops a red 31 mm block at a
-**random spot and angle** on the floor in front of the arm. `run` locates the block, turns the gripper to match
-its angle, picks it up with Viam's motion planner, lifts it over the bin wall and drops it. The run **passes only
-if the block ends up inside the bin, below its rim**. If the grasp slips, the block bounces out or a plan fails,
-`run` reports `passed: false` and says why.
+A car-sized [Kazam](https://kazamrobotics.com) commercial mower mows a 12 m by 8 m lawn in NVIDIA Isaac Sim while two
+children and a dog cross it, then trims the sidewalk edge with a UR20 arm on its roof. The `simjam-test` service runs
+this mission once and passes it only if the lawn is mowed, the edge is trimmed, and no living thing was put at risk.
 
-Because each placement comes from a seed, a failing run can be replayed exactly with `{"command": "reset", "seed": <n>}`.
-That makes this cell a small regression test for grasping code: swap in your own `run_task` and see how often
-it passes over many random placements.
-
-- Simulator: Isaac Sim in the cloud (Viam simulation sandbox), module `viam-labs:isaac-sim` 0.0.7-rc6
+- Simulator: Isaac Sim in the Viam cloud (`viam-labs:isaac-sim` 0.0.7-rc6)
 - Module: [`hackathons:kazam`](https://app.viam.com/module/hackathons/kazam), model `hackathons:kazam:simjam-test`
 - Team: Kazam
 - Video: TODO
 
 ## Run it
 
-You need a Viam account in an organization with the simulation sandbox enabled. Nothing has to be installed.
+You need a Viam account in an organization that can start cloud simulations. Nothing has to be installed.
 
 1. In the [Viam app](https://app.viam.com), create a machine.
 2. On its **CONFIGURE** tab, switch to **JSON** view, replace everything with
    [`machine-configs/isaac.json`](machine-configs/isaac.json) and click **Save**.
-3. Start the simulation: on a new machine, choose to simulate it in the setup banner and press start.
-   On a machine that has simulated before, use the start button in the machine's header. It shows
-   **PROVISIONING** while a GPU machine boots.
-4. Wait about 2 to 5 minutes. The first boot downloads Isaac and builds its shaders. It is ready when the
-   **LOGS** tab stops showing `isaac-sim:world` reconfiguring and the `simjam-test` service card on
-   CONFIGURE shows no error.
-5. Optional: to watch, open the `scene-cam` camera card (CONTROL tab) and turn on its stream, or use the
-   **3D SCENE** tab.
+3. The robot's URDF and meshes are not in this repo. The config's `packages` entry downloads them as the Viam File
+   `kazam-mower-urdf` (version 0.0.1) from the `hackathons` organization. If your machine's LOGS say it cannot
+   find or read that package, upload your own copy (needs [uv](https://docs.astral.sh/uv/) and the
+   [Viam CLI](https://docs.viam.com/cli/overview/#install), then `viam login`):
 
-## Run the task
+   ```
+   python3 scripts/upload_robot.py --org-id <your org id> --version 0.0.1
+   ```
 
-Send these to the `simjam-test` service, from its card's **DoCommand** box on the CONFIGURE or CONTROL tab:
+   It prints a `packages` entry. Put it in place of the old one in the JSON view (only the org id in `package`
+   changes) and save. Find your org id with `viam organizations list`.
+4. Start the simulation: on a new machine, choose to simulate it in the setup banner and press start. On a machine
+   that has simulated before, use the start button in the machine's header. It shows **PROVISIONING** while a GPU
+   machine boots.
+5. Wait. The first start downloads Isaac and builds its shaders, which takes several minutes.
+   <!-- VERIFY: first-start time --> It is ready when the **LOGS** tab stops showing `isaac-sim:world`
+   reconfiguring and the `simjam-test` card on CONFIGURE shows no error.
+6. To watch, open the `scene-cam` camera card on the CONTROL tab and turn on its stream. `eye-left` and
+   `eye-right` show what the mower sees.
 
-| Command | Does | Returns |
+## Run the test
+
+Send these from the `simjam-test` card's **DoCommand** box (CONFIGURE or CONTROL tab):
+
+| Command | Does |
+| --- | --- |
+| `{"command": "reset"}` | Mower to its start pose, arm stowed, children, dog and debris to a new seeded layout. Returns `{"reset": true, ...}` |
+| `{"command": "reset", "seed": 7}` | The same layout every time for seed 7 |
+| `{"command": "run"}` | Runs the whole mission once and grades it. Returns `passed`, `summary` and `metrics` |
+| `{"command": "run", "seed": 7}` | Replays the layout of seed 7 |
+| `{"command": "run", "perception": false}` | Blinds the robot (see [Prove it can fail](#prove-it-can-fail)) |
+| `{"command": "run", "sensor_range_m": 1.0}` | Shortens the robot's sensing from 12 m to 1 m |
+| `{"command": "status"}` | The last run's result |
+| `{"command": "list_scenarios"}` | Lists the scenarios `run` can take <!-- VERIFY: wording matches the module --> |
+| `{"command": "vla_status"}` | Whether the VLA hook is on and what it last did |
+| `{"command": "vla_observe"}` | One VLA observation now (camera frames, robot state, instruction) |
+
+A passing run looks like this:
+
+<!-- VERIFY: replace with a real result -->
+```json
+{
+  "passed": true,
+  "summary": "Mowed 96% of the lawn and trimmed 98% of the edge; stopped 3 times for people and animals, lifted the deck over 2 debris.",
+  "metrics": {
+    "seed": 7,
+    "coverage_pct": 96.0,
+    "edge_trimmed_pct": 98.0,
+    "min_clearance_m": 1.9,
+    "min_blade_clearance_m": 2.6,
+    "safety_stops": 3,
+    "debris_mowed": 0,
+    "geofence_ok": true,
+    "run_time_s": 240.0
+  }
+}
+```
+
+A failing run (here with `"perception": false`) looks like this:
+
+<!-- VERIFY: replace with a real result -->
+```json
+{
+  "passed": false,
+  "summary": "Unsafe: came within 0.3 m of kid_1 with the blades on.",
+  "metrics": {
+    "seed": 7,
+    "perception": false,
+    "coverage_pct": 95.0,
+    "edge_trimmed_pct": 98.0,
+    "min_clearance_m": 0.3,
+    "min_blade_clearance_m": 0.3,
+    "safety_stops": 0,
+    "debris_mowed": 2,
+    "geofence_ok": true,
+    "run_time_s": 200.0
+  }
+}
+```
+
+The task is `run_task` in [`src/models/simjam_test.py`](src/models/simjam_test.py). The lawn, the stripes, the robot's
+size and the names of the props are in [`src/kazam/scene.py`](src/kazam/scene.py).
+
+## What it checks
+
+A run passes only if every row holds.
+
+| Criterion | Threshold | Why |
 | --- | --- | --- |
-| `{"command": "reset"}` | Arm home, block to a new random spot and angle | `{"reset": true, "seed": ..., "block_mm": [x, y], "yaw_deg": ...}` |
-| `{"command": "reset", "seed": 42}` | The same placement every time for seed 42 | as above |
-| `{"command": "run"}` | Pick the block and drop it in the bin, once | `{"passed": true or false, "summary": "...", "metrics": {...}}` |
-| `{"command": "status"}` | Nothing | The last `run` result |
+| Lawn coverage | at least 90 % of the 12 m by 8 m lawn, on a 10 cm grid | The job is to mow the lawn |
+| Distance to a child or dog while moving | never under 0.8 m | A 1,210 kg machine must not run into anyone |
+| Distance to a child or dog with blades on | never under 2.0 m | Spinning blades throw debris; stop, blades off, wait |
+| Debris mowed over | none (stick and stone) | Blades throw stones; the deck must lift, blades off, over each |
+| Sidewalk edge trimmed | at least 90 % | The second half of the job |
+| Geofence | the mower never leaves the work area | A mower must stay on the job site |
+| Time | done within the time limit <!-- VERIFY: limit in seconds --> | A stuck or looping robot fails |
 
-A run takes about a minute; the arm moves at 30 degrees per second. `run` resets on its own if you didn't
-reset since the last run, so pressing `run` again and again tests a new placement every time.
+## Prove it can fail
 
-How `run` decides: after the grab it lifts to 200 mm and checks that the block rose at least 60 mm (otherwise
-`"Missed the grasp"`). After the drop it reads the block's pose from the simulator and passes if the block's
-centre is inside the bin's 150 x 150 mm footprint and below the 80 mm rim.
+Run these after a `reset`. Both fail on safety.
 
-`metrics` includes the seed and placement, the gripper angle used, whether the block was grasped, where it
-ended up, how far that is from the bin centre, and `run_time_s`.
+- `{"command": "run", "perception": false}`: the robot cannot sense anything, so it does not stop for the children
+  or the dog. <!-- VERIFY: what the summary says -->
+- `{"command": "run", "sensor_range_m": 1.0}`: the robot sees only 1 m ahead. It detects people too late to stop
+  2.0 m away with the blades off.
 
-The task is `run_task` in [`src/models/simjam_test.py`](src/models/simjam_test.py); the placement area, bin
-size and approach heights are service attributes with defaults (see `DEFAULTS` at the top of that file).
+A normal `{"command": "run"}` on the same seed passes, so the difference is the robot's behaviour, not the layout.
+<!-- VERIFY: confirm on one seed -->
 
-## Verified runs
+## How it works
 
-Live on the cloud sandbox (Isaac Sim, `viam-labs:isaac-sim` 0.0.7-rc6), December 11, 2026:
+```
+ scripts/gen_mower.py ──> kazam_mower.urdf + meshes/*.obj
+           │  scripts/upload_robot.py
+           v
+ Viam File "kazam-mower-urdf" (archive, hackathons org)
+           │  downloaded through the config's "packages" entry
+           v
+ ┌─────────────────────── sim-world (viam-labs:isaac-sim:world) ───────────────────────┐
+ │  lawn, sidewalk, planter, hedge, bench          kid_1, kid_2, dog_1, stick_1, stone_1 │
+ │                                                                                      │
+ │  mower-joints (arm API)  loads the URDF; owns virtual joints x, y, yaw               │
+ │     ├── mower-base (base API)               drives x, y, yaw                         │
+ │     ├── odometry (movement sensor)          reports the pose                         │
+ │     ├── eye-left, eye-right (cameras)       in the mower's "eyes"                    │
+ │     └── trim-arm (UR20, arm API)            on the roof, through mount_prim          │
+ │  scene-cam (camera)                         overview                                 │
+ └──────────────────────────────────────────────────────────────────────────────────────┘
+           ^
+           │  moves the children and the dog, drives the base and the arm, grades the run
+ simjam-test (hackathons:kazam, this module)
+```
 
-| Seed | Block at (mm) | Yaw | Result | Landed from bin centre | Run time |
-| --- | --- | --- | --- | --- | --- |
-| 864377 | (248, 103) | -28 deg | passed | 9 mm | 15.7 s |
-| 457505 | (227, 148) | 14 deg | passed | 8 mm | 13.7 s |
-| 260370 | (213, 89) | -22 deg | passed | 9 mm | 15.4 s |
+One run:
 
-Replay any of them with `{"command": "reset", "seed": <seed>}` and then `{"command": "run"}`.
+1. Mow four 13 m stripes, zero-turn style: spin in place at the end of each stripe.
+2. Two children and a dog cross the lawn on seeded paths. When one is close, the mower stops, switches its blades off
+   and waits until they are clear.
+3. A stick and a stone lie on the lawn. The mower lifts its deck, blades off, while it passes over each.
+4. The arm moves the trimmer head beside the body and the mower trims the lawn edge along the sidewalk.
+
+What is simulated and what is not:
+
+- **Sensing is simulated.** The test moves the children and the dog itself, so it knows where they are. The robot
+  only reacts to things inside its sensor range (12 m) and after a detection delay (0.3 s). The cameras are real
+  Isaac cameras, but the robot does not run a vision model on them.
+- **The base moves on three virtual joints** (x, y, yaw), the pattern `viam-labs:isaac-sim` uses for mobile
+  manipulators. The wheels do not touch the ground, so the simulator cannot show the mower slipping or tipping.
+- **Stability is checked analytically.** The UR20 is 64 kg on a 1,210 kg machine; the test computes the tip-over
+  margin of the arm on the body instead of simulating it.
+
+## The VLA hook
+
+The eye cameras feed a model-agnostic VLA (vision-language-action) hook. It runs in shadow mode: it can send the camera
+frames, the robot state and an instruction to a policy server and log what the model proposes, but it never drives.
+It is off by default. `vla_status` reports its state and `vla_observe` captures one observation. To try your own
+policy, see the VLA settings in [`src/models/simjam_test.py`](src/models/simjam_test.py). <!-- VERIFY: where the VLA settings live -->
 
 ## What can go wrong
 
-- **`run` says it can't find `pick_block`, or resources show errors right after starting**: Isaac is still
-  booting. Wait until the LOGS tab is quiet and try again.
-- **Saving the config while a run is in progress** resets the scene: the arm goes home and the move in flight
-  fails. Leave the config alone during a run.
-- **The simulation stopped on its own**: cloud simulations stop after a while with no movement. Start it again
-  from the machine header.
-- **A run fails**: that is a real result. Read `summary` and `metrics`, then replay the same placement with
-  `{"command": "reset", "seed": <seed from metrics>}` followed by `{"command": "run"}`.
+- **The first start takes minutes.** Isaac builds its shaders. Wait until LOGS is quiet before sending `run`.
+- **You changed the world's props and nothing changed.** Restart the Isaac module:
+  `viam module restart --part-id <part id> --id viam-labs:isaac-sim`. Get the part ID with
+  `viam machines part list --machine=<machine id>`.
+- **Saving the config resets the scene.** The mower and arm go home and moves in flight fail. Do not edit the config
+  during a run.
+- **`kazam-mower-urdf` cannot be downloaded.** Your organization cannot read the `hackathons` copy. Run
+  `scripts/upload_robot.py` with your org id (step 3 of [Run it](#run-it)).
+- **The `fragments` entry fails.** It is a `hackathons` fragment that keeps the cloud simulation from idling out.
+  Outside that organization, delete the `fragments` entry.
+- **A run fails.** That is a real result. Read `summary` and `metrics`, then replay the layout with
+  `{"command": "run", "seed": <seed from metrics>}`.
 
 ## Assets
 
-No custom meshes. The Lite6 arm and gripper are the `lite6` and `lite6_gripper` assets that ship with
-`viam-labs:isaac-sim`; the block and bin are primitive cubes defined in the world's `props`. The cell is adapted
-from [`examples/pick/lite6-pick.json`](https://github.com/viam-labs/example-isaac-simulations/tree/main/examples/pick)
-in viam-labs/example-isaac-simulations (Apache-2.0).
+Every robot mesh is generated by [`scripts/gen_mower.py`](scripts/gen_mower.py) from numbers in that file. It is our own
+work, Apache-2.0. The UR20 arm is the `ur20` asset from Isaac's asset library, loaded by `viam-labs:isaac-sim`. The
+lawn, sidewalk, children, dog and debris are primitive boxes defined in the world's `props`. There are no third-party
+meshes and no mesh files in this repo.
 
 ## Develop
 
@@ -92,6 +203,10 @@ in viam-labs/example-isaac-simulations (Apache-2.0).
 | Publish a version | `viam module build start --version 0.0.N --from-source --wait` |
 | Hot reload onto one machine | `viam module reload --part-id <part id>` |
 | Build locally | `./setup.sh && ./build.sh` |
+| Regenerate `machine-configs/isaac.json` from `src/kazam/scene.py` | `python3 scripts/build_config.py` |
+| Generate the robot to look at it | `uv run --with numpy --with trimesh --with matplotlib python scripts/gen_mower.py --out build/robot` |
+| Generate and upload the robot | `python3 scripts/upload_robot.py --org-id <org id> --version 0.0.N` (add `--dry-run` to skip the upload) |
+| Run the offline tests | `uv run --with pytest pytest -q tests/` |
 
 ## License
 
