@@ -1,5 +1,12 @@
 # Kazam: an autonomous estate mower that stops for children, clears the way and trims the edge
 
+> [!IMPORTANT]
+> **All of our videos are in the [`Videos/`](Videos/) folder.** Start with
+> [`Videos/01-full-run-chase-cam-with-captions.mp4`](Videos/01-full-run-chase-cam-with-captions.mp4): one complete
+> passing test run of the first estate release on the live machine in 1 minute 34 seconds, with a caption for each
+> step. The folder holds only
+> two videos, each from a different camera, so nothing in it repeats. See [Watch it](#watch-it-every-video-is-in-videos).
+
 A car-sized [Kazam](https://kazamrobotics.com) commercial mower mows the front lawn of a country estate in NVIDIA Isaac
 Sim. A Georgian mansion stands behind the lawn, with a fountain, flagstone paths, hedges, an iron fence and woods on
 one side. The tall grass visibly drops as the 78-inch deck passes over it and slowly grows back. Two cartoon children
@@ -16,12 +23,37 @@ lawn is mowed, the edge is trimmed, the ball and the debris are dealt with and n
 - Module: [`hackathons:kazam`](https://app.viam.com/module/hackathons/kazam), model `hackathons:kazam:simjam-test`
   (0.1.4 is live; the config asks for `latest`)
 - Team: Kazam
-- Video: TODO
+- Videos: **all in [`Videos/`](Videos/)**: two videos of one passing run, from two cameras
+
+## Watch it: every video is in `Videos/`
+
+**Every video we recorded is in [`Videos/`](Videos/).** We kept one video per camera angle and left out the
+repeats, so you can watch both without seeing anything twice. Click a picture to open its video.
+
+[![01: the full passing run from chase-cam, with captions (1:34)](Videos/posters/01-chase-cam.jpg)](Videos/01-full-run-chase-cam-with-captions.mp4)
+
+[![02: the full run from the overview camera, at 2x (1:46)](Videos/posters/02-scene-cam.jpg)](Videos/02-full-run-overview-scene-cam-2x.mp4)
+
+| # | Video | Camera | Length | What it shows |
+| --- | --- | --- | --- | --- |
+| 01 | [`Videos/01-full-run-chase-cam-with-captions.mp4`](Videos/01-full-run-chase-cam-with-captions.mp4) | `chase-cam` behind the mower, with `scene-cam` in the corner and a caption for each step | 1:34 | **Start here.** The whole run up close: the emergency stop for the ball, the arm setting it aside, the stops for the children and the dog, debris onto the roof pads, the edge trim, unloading at the woods |
+| 02 | [`Videos/02-full-run-overview-scene-cam-2x.mp4`](Videos/02-full-run-overview-scene-cam-2x.mp4) | `scene-cam`: the whole lawn with the mansion behind it | 1:46 | The same run seen from above: the four stripes appearing and the grass growing back |
+
+Both videos are from one test run on module 0.1.4 (seed 1), which passed: 99.0% mowed, 100% of the edge trimmed,
+three stops for the children and the dog, the ball set aside after one emergency stop, and both pieces of debris
+laid in the woods. [`Videos/README.md`](Videos/README.md) has the full result line. On GitHub, if a video does
+not play on its page, use **View raw** or the download button.
+
+These videos show the first estate release (module 0.1.4), in which the arm unloads the debris in the woods and
+there is no charging pad or trash collection. If the live machine runs a later release, a run there looks different
+from these videos.
 
 ## Try it on our machine
 
 During Sim Jam the machine [`kazam`](https://app.viam.com/machine/498efd25-98f9-42a6-9407-27cc26e3338e) in the
-`hackathons` organization is running this simulation, so there is nothing to set up.
+`hackathons` organization is running this simulation, so there is nothing to set up. To see what a passing run looks
+like before you start one, watch
+[`Videos/01-full-run-chase-cam-with-captions.mp4`](Videos/01-full-run-chase-cam-with-captions.mp4) (1:34).
 
 1. Open the machine's **CONTROL** tab and turn on the `chase-cam` stream. Leave the other cameras closed: every
    open stream slows the simulator.

@@ -33,6 +33,8 @@ dist/
 *.mp4
 *.mov
 *.webm
+# ...except the run videos in Videos/, which the README points judges to
+!Videos/*.mp4
 
 # Never commit credentials
 *.env
