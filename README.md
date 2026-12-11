@@ -3,8 +3,7 @@
 > [!IMPORTANT]
 > **All of our videos are in the [`Videos/`](Videos/) folder.** Start with
 > [`Videos/01-full-run-chase-cam-with-captions.mp4`](Videos/01-full-run-chase-cam-with-captions.mp4): one complete
-> passing test run of the first estate release on the live machine in 1 minute 34 seconds, with a caption for each
-> step. The folder holds only
+> passing test run on the live machine in 1 minute 34 seconds, with a caption for each step. The folder holds only
 > two videos, each from a different camera, so nothing in it repeats. See [Watch it](#watch-it-every-video-is-in-videos).
 
 A car-sized [Kazam](https://kazamrobotics.com) commercial mower mows the front lawn of a country estate in NVIDIA Isaac
@@ -44,9 +43,7 @@ three stops for the children and the dog, the ball set aside after one emergency
 laid in the woods. [`Videos/README.md`](Videos/README.md) has the full result line. On GitHub, if a video does
 not play on its page, use **View raw** or the download button.
 
-These videos show the first estate release (module 0.1.4), in which the arm unloads the debris in the woods and
-there is no charging pad or trash collection. If the live machine runs a later release, a run there looks different
-from these videos.
+These videos show module 0.1.4, the release this entry submits and the one our machine runs.
 
 ## Try it on our machine
 

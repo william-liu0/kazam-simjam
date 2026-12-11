@@ -4,8 +4,7 @@ Every video of the Kazam estate mower is in this folder. There are two, each fro
 repeats the other. Both come from the same passing test run on the live Viam machine `kazam` (module 0.1.4, seed 1,
 recorded at 2:29 PM on Sim Jam day).
 
-Both show the first estate release: the arm unloads the debris in the woods, and there is no charging pad or trash
-collection. If the live machine runs a later release, a run there looks different from these videos.
+Both show module 0.1.4, the release this entry submits and the one the live machine runs.
 
 | # | Video | Camera | Length | What to watch for |
 | --- | --- | --- | --- | --- |
