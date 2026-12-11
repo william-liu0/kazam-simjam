@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FILES = [
     "meta.json",
     "src/models/simjam_test.py",
-    "machine-configs/mujoco.json",
+    "scripts/build_config.py",
     "machine-configs/isaac.json",
     "README.md",
 ]

@@ -146,6 +146,116 @@
             "world_state": false
           },
           {
+            "name": "mowed_0",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              12.0,
+              1.93,
+              0.004
+            ],
+            "position": [
+              6.6,
+              0.025,
+              -1.0
+            ],
+            "color": [
+              0.47,
+              0.74,
+              0.3
+            ],
+            "world_state": false
+          },
+          {
+            "name": "mowed_1",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              12.0,
+              1.88,
+              0.004
+            ],
+            "position": [
+              6.6,
+              -1.88,
+              -1.0
+            ],
+            "color": [
+              0.33,
+              0.62,
+              0.22
+            ],
+            "world_state": false
+          },
+          {
+            "name": "mowed_2",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              12.0,
+              1.88,
+              0.004
+            ],
+            "position": [
+              6.6,
+              -3.76,
+              -1.0
+            ],
+            "color": [
+              0.47,
+              0.74,
+              0.3
+            ],
+            "world_state": false
+          },
+          {
+            "name": "mowed_3",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              12.0,
+              1.93,
+              0.004
+            ],
+            "position": [
+              6.6,
+              -5.665,
+              -1.0
+            ],
+            "color": [
+              0.33,
+              0.62,
+              0.22
+            ],
+            "world_state": false
+          },
+          {
+            "name": "trimmed_edge",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              12.0,
+              0.36,
+              0.004
+            ],
+            "position": [
+              6.6,
+              -6.81,
+              -1.0
+            ],
+            "color": [
+              0.4,
+              0.68,
+              0.26
+            ],
+            "world_state": false
+          },
+          {
             "name": "kid_1",
             "type": "cube",
             "size": 1,

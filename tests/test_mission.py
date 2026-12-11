@@ -81,6 +81,9 @@ def test_no_perception_fails_on_safety():
     assert not r["passed"]
     assert "safety" in r["metrics"]["failed_criteria"]
     assert r["summary"].startswith("FAIL: safety"), r["summary"]
+    # a blind mower drives into the dog sitting on its stripe: both safety checks fire, not just the blades one
+    assert r["metrics"]["hazard_violations"] > 0 and r["metrics"]["blade_violations"] > 0
+    assert r["metrics"]["min_clearance_moving_m"] < 0.8
 
 
 def test_short_sensor_range_fails():
@@ -133,3 +136,83 @@ def test_stability_numbers_match_a_hand_calculation():
 def test_a_body_too_light_for_the_arm_fails_on_stability():
     r = run(1, actors=False, debris=False, vehicle_mass_kg=150)
     assert not r["passed"] and "stability" in r["metrics"]["failed_criteria"], r["summary"]
+
+
+class SlipperyTray(FakeSim):
+    """The tool lets go, but the piece does not stay on the roof: it ends up on the lawn in the next stripe."""
+
+    async def release(self):
+        name = self.held
+        await super().release()
+        if name:
+            self.props[name]["position"] = [self.x + 1.0, self.y - 1.88, 0.02]
+
+
+class LosesItLater(FakeSim):
+    """The piece lands in the tray, then slides off the roof before the run ends."""
+
+    async def get_prop(self, name):
+        x, y, z = await super().get_prop(name)
+        self.checks = getattr(self, "checks", {})
+        self.checks[name] = self.checks.get(name, 0) + 1
+        return (x, y, z) if self.checks[name] == 1 else (x, y, 0.02)
+
+
+def test_a_piece_that_falls_back_on_the_lawn_is_graded_where_it_lies():
+    r = run(1, sim=SlipperyTray(has_arm=True, has_tool=True))
+    m = r["metrics"]
+    assert m["debris_collected"] == [] and sorted(m["pickup_failures"]) == ["stick_1", "stone_1"]
+    # the mower raises its deck over the new spots, so nothing is mowed over
+    assert m["debris_mowed_over"] == 0 and m["debris_deck_raises"] >= 1, m["timeline"]
+
+
+def test_debris_that_slides_off_the_tray_fails_the_run():
+    r = run(1, sim=LosesItLater(has_arm=True, has_tool=True))
+    assert not r["passed"] and r["metrics"]["failed_criteria"] == ["debris"], r["summary"]
+    assert "fell off the roof tray" in r["summary"]
+    assert sorted(r["metrics"]["debris_fell_off_tray"]) == ["stick_1", "stone_1"]
+
+
+class TrimMoveFails(FakeSim):
+    async def move_arm(self, joints_deg):
+        if abs(joints_deg[1] - 28.9) < 0.01 and abs(joints_deg[0] - 76.3) < 0.01:   # the trim pose, not a pick
+            raise RuntimeError("arm: joint limit")
+        await super().move_arm(joints_deg)
+
+
+def test_an_arm_that_cannot_reach_the_trim_pose_fails_the_edge():
+    r = run(1, sim=TrimMoveFails(has_arm=True, has_tool=True), pickup=False, min_coverage=0.85)
+    assert not r["passed"] and r["metrics"]["failed_criteria"] == ["edge_trim"], r["summary"]
+    assert r["metrics"]["edge_trim"] == 0.0 and "joint limit" in r["metrics"]["arm_error"]
+
+
+class PoseReadFailsInPickup(FakeSim):
+    """One odometry read fails: the first one a pickup makes."""
+
+    fail_once = True
+
+    async def read_pose(self):
+        task = asyncio.current_task()
+        if self.fail_once and task is not None and "_pickup" in repr(task.get_coro()):
+            self.fail_once = False
+            raise ConnectionError("odometry dropped a read")
+        return await super().read_pose()
+
+
+def test_a_failed_read_inside_a_pickup_does_not_hold_the_mower_for_ever():
+    r = run(1, sim=PoseReadFailsInPickup(has_arm=True, has_tool=True))
+    m = r["metrics"]
+    assert m["sim_duration_s"] < 200, m["timeline"]
+    assert "stick_1" in m["pickup_failures"] and m["debris_mowed_over"] == 0
+    assert r["passed"], r["summary"]
+
+
+def test_a_stick_beside_the_deck_is_not_mowed_when_the_mower_drifts_a_few_centimetres():
+    from kazam import geometry as G
+    from kazam.mission import place_debris
+    from kazam.scene import DECK_HALF_W, DECK_X
+    stick = place_debris(1)[0]
+    for drift in (0.0, 0.05, 0.10):                              # the mower wanders toward the stick
+        pose = (stick["x"] - 1.0, -drift, 0.0)
+        d = G.rect_dist_segment(pose, DECK_X, DECK_HALF_W, stick["x"], stick["y"], stick["yaw"], stick["half_len"])
+        assert d > stick["rad"], (drift, d)

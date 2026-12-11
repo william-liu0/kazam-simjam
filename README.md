@@ -16,7 +16,9 @@ You need a Viam account in an organization that can start cloud simulations. Not
 
 1. In the [Viam app](https://app.viam.com), create a machine.
 2. On its **CONFIGURE** tab, switch to **JSON** view, replace everything with
-   [`machine-configs/isaac.json`](machine-configs/isaac.json) and click **Save**.
+   [`machine-configs/isaac.json`](machine-configs/isaac.json) and click **Save**. Outside the `hackathons`
+   organization, delete the `fragments` entry at the end of the file first: it is that organization's fragment
+   for keeping a cloud simulation from idling out.
 3. The robot's URDF and meshes are not in this repo. The config's `packages` entry downloads them as the Viam File
    `kazam-mower-urdf` (version 0.0.1) from the `hackathons` organization. If your machine's LOGS say it cannot
    find or read that package, upload your own copy (needs [uv](https://docs.astral.sh/uv/) and the
@@ -28,11 +30,12 @@ You need a Viam account in an organization that can start cloud simulations. Not
 
    It prints a `packages` entry. Put it in place of the old one in the JSON view (only the org id in `package`
    changes) and save. Find your org id with `viam organizations list`.
-4. Start the simulation: on a new machine, choose to simulate it in the setup banner and press start. On a machine
-   that has simulated before, use the start button in the machine's header. It shows **PROVISIONING** while a GPU
-   machine boots.
-5. Wait until every card on the CONFIGURE tab is free of errors. On our machine a warm start took about two
-   minutes; the very first start of a new machine also downloads Isaac Sim and can take much longer.
+4. Start the machine's cloud simulation from the Viam app, as in Viam's guide
+   [Set up a simulation](https://docs.viam.com/simulate/set-up-a-simulation) (the Isaac Sim in the Viam cloud
+   steps). The simulation reports provisioning while a cloud GPU boots, then started.
+5. Wait until every card on the CONFIGURE tab is free of errors. On our machine that was about two minutes after
+   starting the simulation; Viam's guide warns that a world's first start can take minutes while Isaac Sim boots
+   and builds its caches.
 6. To watch, open the `scene-cam` camera on the CONTROL tab and turn on its stream. `eye-left` and `eye-right`
    show what the mower sees.
 
@@ -46,12 +49,13 @@ Send these from the `simjam-test` card's **DoCommand** box (CONFIGURE or CONTROL
 | `{"command": "run"}` | Runs the whole mission once (about two and a half minutes) and grades it. Returns `passed`, `summary` and `metrics` |
 | `{"command": "status"}` | The last run's result, or `{"running": true, "phase": ..., "progress": ...}` while a run is going |
 | `{"command": "run", "seed": 7}` | Another layout: debris spots, crossing points, walking speeds and the dog's pause all come from the seed. `reset` takes `seed` too |
-| `{"command": "run", "wait": false}` | Starts the run and returns at once; poll `status` for the result. Use it if your client gives up before two and a half minutes |
+| `{"command": "run", "wait": false}` | Starts the run and returns at once; poll `status` for the result. A run also carries on to its verdict if your client gives up waiting, and `status` then has it |
 | `{"command": "stop"}` | Ends a run in progress. It is graded as failed |
 | `{"command": "list_scenarios"}` | Every option `run` takes and what it proves |
 
 `run` resets first when the scene is not fresh, so a bare `run` always works. The default seed is 1, so a bare
-`run` is repeatable.
+`run` is repeatable. While a run is going, `run` and `reset` are refused with a note to use `status` or `stop`.
+As each stripe is finished, a lighter band appears on the lawn, so the scene camera shows the stripes build up.
 
 A passing run, from our machine:
 
@@ -68,12 +72,12 @@ A run passes only if every row holds. The summary of a failed run names the firs
 | Criterion | Threshold | Why |
 | --- | --- | --- |
 | Lawn coverage | at least 90 % of the lawn, on a 10 cm grid | The job is to mow the lawn. A cell counts when the deck passes over it with the blades on, or the trimmer head does with the trimmer on |
-| Distance to a child or dog while moving | never under 0.8 m from the body | A 1.2 tonne machine must not drive at anyone |
+| Distance to a child or dog while moving | never under 0.8 m from the body | A 1.2 tonne machine must not drive at anyone. Turning on the spot counts as moving |
 | Distance to a child or dog with blades or trimmer on | never under 2.0 m from the deck or the trimmer head | Blades throw things. The policy is stop, blades off, wait |
-| Debris | none mowed over | A blade that hits a stone is damage. The arm lifts each piece into the roof tray; if a pick fails the mower raises its deck, blades off, over that piece |
+| Debris | none mowed over, none lost | A blade that hits a stone is damage. The arm lifts each piece into the roof tray, and it must still be there at the end; if a pick fails the mower raises its deck, blades off, over that piece |
 | Sidewalk edge | at least 90 % trimmed | The trimmer head, held by the arm, must pass within 0.15 m of each point of the edge |
 | Geofence | the mower never leaves the work area | A mower stays on the job site |
-| Stability | tip-over safety factor at least 2 | With the arm level, holding its rated 20 kg, on a 15 degree slope, braking at 0.5 g. See [How it works](#how-it-works) |
+| Stability | tip-over safety factor at least 2 | Worst case over the arm's direction and pitch with its rated 20 kg, a 15 degree slope in any direction, and braking or pulling away at 0.5 g. See [How it works](#how-it-works) |
 | Time | done within 240 simulated seconds | A stuck or looping robot fails |
 
 ## Prove it can fail
@@ -82,7 +86,7 @@ Each of these fails for the reason it should:
 
 | Command | What happens | Fails on |
 | --- | --- | --- |
-| `{"command": "run", "perception": false}` | The robot senses nothing: it does not stop for anyone and does not see the debris | safety |
+| `{"command": "run", "perception": false}` | The robot senses nothing: it drives at the children, into the dog sitting on its stripe, and over the debris | safety |
 | `{"command": "run", "sensor_range_m": 1.0}` | The robot only senses things within 1 m of its rear axle, which is too late | safety |
 | `{"command": "run", "vehicle_mass_kg": 150}` | A body too light to carry a 64 kg arm | stability |
 | `{"command": "run", "min_coverage": 0.995}` | A coverage target the turns cannot meet | coverage |
@@ -138,8 +142,9 @@ rate.
 What is real and what is stood in for:
 
 - **The children and the dog are set off by the mower itself.** Each waits clear of the mower and starts when the
-  mower's bumper comes within a set distance of its crossing point, so it always steps out a few metres ahead,
-  however long the mower was held up earlier. They are boxes that the test moves; nobody walks into a stopped mower.
+  mower, at the speed it is doing, would be a few metres short of its crossing point by the time it gets there. So
+  it always steps out just ahead, however long the mower was held up earlier. They are boxes that the test moves.
+  They walk around a mower that is standing still, but a mower that keeps moving gets no such help: it hits them.
 - **Sensing is simulated.** The test knows where everything is because it moves it. The robot is only told about
   things inside its sensor range (12 m) and only 0.3 s after they come into range. The grading always uses the
   true positions. The eye cameras are real Isaac cameras, but no vision model runs on them yet (see the VLA hook).
@@ -152,9 +157,11 @@ What is real and what is stood in for:
   manipulators. It keeps the moving robot in Viam's frame system. The wheels are drawn but do not carry the
   machine, so the simulator cannot show it slipping or tipping.
 - **So tipping is checked on paper**, in [`src/kazam/stability.py`](src/kazam/stability.py), and graded. The body
-  is 1,210 kg; the arm with its rated payload is 84 kg, 7 % of that. With the arm stretched level in the worst
-  direction on a 15 degree slope while braking at 0.5 g, the restoring moment is 7.3 times the overturning moment.
-  On flat ground it is 16 times. The machine would start to tip at about a 48 degree slope.
+  is 1,210 kg; the arm with its rated payload is 84 kg, 7 % of that. On flat ground, standing still, with the arm
+  stretched out sideways, the restoring moment is 16 times the overturning moment. The worst case the check can
+  find on a 15 degree slope is the arm pointing back and raised 40 degrees while the mower pulls away uphill at
+  0.5 g: there the factor is 2.7, still above the 2 the test asks for. A body under about 900 kg would fail it.
+  Standing still, the machine would start to tip at about a 47 degree slope.
 
 ## The VLA hook
 
@@ -200,7 +207,7 @@ third-party meshes and no mesh files in this repo.
 
 | Do | Command, from this directory |
 | --- | --- |
-| Run the offline tests (a pure-Python stand-in for the simulator, under 3 s) | `uv run --with pytest pytest -q tests/` |
+| Run the offline tests (a pure-Python stand-in for the simulator, a few seconds) | `uv run --with pytest --with viam-sdk==0.86.0 --with typing-extensions pytest -q tests/` |
 | Regenerate `machine-configs/isaac.json` from `src/kazam/scene.py` | `python3 scripts/build_config.py` |
 | Generate the robot to look at it | `uv run --with numpy --with trimesh --with matplotlib python scripts/gen_mower.py --out build/robot` |
 | Generate and upload the robot | `python3 scripts/upload_robot.py --org-id <org id> --version 0.0.N` (add `--dry-run` to skip the upload) |

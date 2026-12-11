@@ -3,7 +3,9 @@
 import asyncio
 import base64
 import json
+import math
 import time
+import urllib.parse
 import urllib.request
 from collections import deque
 from typing import Any, Dict, Mapping, Optional, Protocol
@@ -39,6 +41,8 @@ class NullPolicy:
 class HttpPolicy:
     """POSTs the observation as JSON; expects {"base": {"forward_mps": float, "yaw_radps": float}}."""
 
+    max_reply_bytes = 65536
+
     def __init__(self, url: str, timeout_s: float = 2.0):
         self.url, self.timeout_s = url, timeout_s
 
@@ -46,12 +50,16 @@ class HttpPolicy:
         req = urllib.request.Request(self.url, data=json.dumps(observation).encode(),
                                      headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-            return json.loads(resp.read().decode())
+            return json.loads(resp.read(self.max_reply_bytes).decode())      # a huge reply is cut short and fails to parse
 
     async def propose(self, observation: dict) -> Optional[dict]:
-        reply = await asyncio.to_thread(self._post, observation)
+        # the socket timeout is per read, so a trickling server also needs an overall deadline
+        reply = await asyncio.wait_for(asyncio.to_thread(self._post, observation), timeout=2 * self.timeout_s)
         base = reply.get("base", {})
-        return {"forward_mps": float(base["forward_mps"]), "yaw_radps": float(base["yaw_radps"])}
+        out = {"forward_mps": float(base["forward_mps"]), "yaw_radps": float(base["yaw_radps"])}
+        if not all(math.isfinite(v) for v in out.values()):
+            raise ValueError("the policy proposed a value that is not a finite number")
+        return out
 
 
 class ShadowLog:
@@ -133,6 +141,19 @@ class VlaRunner:
         caps = await capture(self.cameras)
         return build_observation(caps, state, str(self.cfg.get("instruction", "")), include_images=images)
 
+    def _shown_url(self) -> str:
+        """The policy URL without anything that could be a secret: no user:password, no query string."""
+        url = str(self.cfg.get("url") or "")
+        if not url:
+            return ""
+        try:
+            parts = urllib.parse.urlsplit(url)
+            host = parts.hostname or ""
+            port = f":{parts.port}" if parts.port else ""
+            return f"{parts.scheme}://{host}{port}{parts.path}"
+        except ValueError:
+            return "(unreadable url)"
+
     def status(self) -> dict:
-        return {"mode": self.mode, "url": self.cfg.get("url", ""), "cameras": list(self.cameras),
+        return {"mode": self.mode, "url": self._shown_url(), "cameras": list(self.cameras),
                 "policy": type(self.policy).__name__, **self.log.summary()}

@@ -59,6 +59,35 @@ DEFAULTS = {
 }
 
 
+def as_bool(v, default: bool = True) -> bool:
+    """A JSON boolean, or what a person might type instead: "false", "no", "off", "0", 0."""
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return default
+    if isinstance(v, (int, float)):
+        return v != 0
+    if isinstance(v, str):
+        return v.strip().lower() not in ("false", "no", "off", "0", "")
+    return bool(v)
+
+
+def coerce(value, default):
+    """`value` in the type of `default`; raises ValueError when it cannot be read as that type."""
+    if isinstance(default, bool):
+        return as_bool(value, default)
+    if isinstance(default, (int, float)):
+        out = float(value)
+        if not math.isfinite(out):
+            raise ValueError("not a finite number")
+        return out
+    if isinstance(default, (list, tuple)):
+        if not isinstance(value, (list, tuple)) or len(value) != len(default):
+            raise ValueError(f"expected a list of {len(default)} numbers")
+        return [float(v) for v in value]
+    return value
+
+
 def _xyz(v):
     """[x, y, z] from a list/tuple or a {"x","y","z"} dict."""
     if isinstance(v, Mapping):
@@ -166,6 +195,7 @@ class SimJamTest(Generic, EasyResource):
     needs_reset: bool = True
     lock: asyncio.Lock
     background: Optional[asyncio.Future] = None
+    starting: bool = False
 
     @classmethod
     def new(cls, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]) -> Self:
@@ -208,17 +238,34 @@ class SimJamTest(Generic, EasyResource):
         self.needs_reset = True
 
     def _mission_cfg(self, command: Mapping) -> dict:
-        cfg = {k: self.cfg[k] for k in MISSION_DEFAULTS}
-        for k, v in command.items():
-            if k in MISSION_DEFAULTS:  # unknown options are ignored
-                cfg[k] = v
+        """The mission's settings: defaults, then the service's attributes, then this command's options.
+        Unknown options are ignored; an option that cannot be read as its type raises ValueError."""
+        cfg = {}
+        for k, default in MISSION_DEFAULTS.items():
+            cfg[k] = default
+            for source, where in ((self.cfg, "attribute"), (command, "option")):
+                if k in source and source[k] is not None:
+                    try:
+                        cfg[k] = coerce(source[k], default)
+                    except (TypeError, ValueError) as e:
+                        raise ValueError(f"{where} {k!r}: {source[k]!r} is not usable ({e})")
         return cfg
+
+    @staticmethod
+    def _seed(command: Mapping) -> Optional[int]:
+        seed = command.get("seed")
+        if seed is None:
+            return None
+        try:
+            return int(float(seed))
+        except (TypeError, ValueError):
+            raise ValueError(f"option 'seed': {seed!r} is not a number")
 
     # ---- the commands ----
 
     async def reset(self, seed: Optional[int] = None, command: Optional[Mapping] = None) -> dict:
         if seed is None:
-            seed = int(self.cfg.get("default_seed", 1))
+            seed = int(float(self.cfg.get("default_seed", 1)))
         info = await reset_scene(self.sim, seed, self._mission_cfg(command or {}))
         self.last_reset = info
         self.needs_reset = False
@@ -238,21 +285,33 @@ class SimJamTest(Generic, EasyResource):
             pass
 
     async def run(self, command: Mapping) -> dict:
-        """Run the task once, time it, and keep the result for `status`."""
+        """Run the task once, time it, and keep the result for `status`. Never raises: a failure is a result."""
         async with self.lock:
-            seed = command.get("seed")
-            if self.needs_reset or seed is not None or "debris" in command:
-                await self.reset(None if seed is None else int(seed), command)
             start = time.monotonic()
             try:
+                seed = self._seed(command)
+                self._mission_cfg(command)                    # read the options before moving anything
+                if self.needs_reset or seed is not None or "debris" in command or "actors" in command:
+                    await self.reset(seed, command)
+                start = time.monotonic()
                 result = await self.run_task(command)
-            except Exception as e:
-                LOGGER.exception("run_task failed")
+            except asyncio.CancelledError:
+                # the module is shutting down or being reconfigured: stand still, then let the cancel through
                 try:
                     await self.sim.stop()
                 except Exception:
                     pass
-                result = {"passed": False, "summary": f"run_task raised {type(e).__name__}: {e}",
+                self.last_result = {"passed": False, "summary": "FAIL: the run was cancelled before it finished",
+                                    "metrics": {"seed": (self.last_reset or {}).get("seed")}}
+                self.needs_reset, self.mission = True, None
+                raise
+            except Exception as e:
+                LOGGER.exception("run failed")
+                try:
+                    await self.sim.stop()
+                except Exception:
+                    pass
+                result = {"passed": False, "summary": f"FAIL: the run raised {type(e).__name__}: {e}",
                           "metrics": {"seed": (self.last_reset or {}).get("seed")}}
             result.setdefault("metrics", {})["run_time_s"] = round(time.monotonic() - start, 2)
             self.last_result = result
@@ -261,12 +320,21 @@ class SimJamTest(Generic, EasyResource):
             LOGGER.info("run: %s", result.get("summary"))
             return result
 
+    def _running(self) -> bool:
+        return self.starting or self.lock.locked()
+
     async def status(self) -> dict:
-        if self.lock.locked():
+        if self._running():
             if self.mission is not None:
                 return {"running": True, "phase": self.mission.phase, "progress": self.mission.progress()}
             return {"running": True, "phase": "resetting the scene", "progress": {}}
         return self.last_result or {"passed": None, "summary": "no run yet", "metrics": {}}
+
+    async def _run_and_clear(self, command: Mapping) -> dict:
+        try:
+            return await self.run(command)
+        finally:
+            self.starting = False
 
     def _busy(self) -> dict:
         return {"passed": None, "running": True,
@@ -281,23 +349,26 @@ class SimJamTest(Generic, EasyResource):
     ) -> Mapping[str, ValueTypes]:
         cmd = command.get("command")
         if cmd == "reset":
-            if self.lock.locked():
+            if self._running():
                 return self._busy()
-            seed = command.get("seed")
+            seed = self._seed(command)
+            self._mission_cfg(command)
             async with self.lock:
-                return await self.reset(None if seed is None else int(seed), command)
+                return await self.reset(seed, command)
         if cmd == "run":
-            if self.lock.locked():
+            if self._running():
                 return self._busy()
-            if command.get("wait") is False:
-                # for clients with a short DoCommand timeout: start now, read the result from status
-                self.background = asyncio.ensure_future(self.run(command))
+            # The mission runs in its own task, so a client that gives up waiting does not cut it off half way
+            # with the mower still driving: it carries on, and `status` has the result.
+            self.starting = True
+            self.background = task = asyncio.ensure_future(self._run_and_clear(command))
+            if not as_bool(command.get("wait"), True):
                 return {"started": True, "summary": 'Run started. Send {"command": "status"} for progress and the result.'}
-            return await self.run(command)
+            return await asyncio.shield(task)
         if cmd == "status":
             return await self.status()
         if cmd == "stop":
-            if self.mission is not None and self.lock.locked():
+            if self.mission is not None and self._running():
                 self.mission.abort("stopped by the operator")
                 return {"stopping": True}
             return {"stopping": False, "summary": "no run in progress"}
@@ -317,5 +388,5 @@ class SimJamTest(Generic, EasyResource):
                     state.update({"x": x, "y": y, "yaw": yaw})
                 except Exception:
                     pass
-            return await self.vla.observe(state, images=bool(command.get("images", False)))
+            return await self.vla.observe(state, images=as_bool(command.get("images"), False))
         raise ValueError(f"Unknown command {cmd!r}. Use reset, run, status, stop, list_scenarios, vla_status or vla_observe.")

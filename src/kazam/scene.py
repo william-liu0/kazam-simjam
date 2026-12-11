@@ -49,6 +49,26 @@ SCENERY = [
     {"name": "bench", "position": [9.0, EDGE_Y - 1.1, 0.25], "scale": [1.6, 0.45, 0.5], "color": [0.40, 0.26, 0.15]},
 ]
 
+# ---- stripe markers: thin fixed slabs, hidden under the ground at first. The test slides one onto the lawn as
+# each stripe is finished, in two greens like a striped lawn, and one for the strip the trimmer cut. ----
+MARK_Z = 0.006                # 2 mm proud of the lawn slab, under everything that stands on it
+MARK_HIDE_Z = -1.0
+_MOWED_GREENS = ([0.47, 0.74, 0.30], [0.33, 0.62, 0.22])
+
+
+def _mark(k: int) -> dict:
+    hi = STRIPE_Y[k] + (DECK_HALF_W if k == 0 else STRIPE_PITCH / 2)
+    lo = STRIPE_Y[k] - (DECK_HALF_W if k == N_STRIPES - 1 else STRIPE_PITCH / 2)
+    return {"name": f"mowed_{k}", "position": [(MOW_X[0] + MOW_X[1]) / 2, round((hi + lo) / 2, 4), MARK_Z],
+            "scale": [MOW_X[1] - MOW_X[0], round(hi - lo, 4), 0.004], "color": _MOWED_GREENS[k % 2]}
+
+
+_EDGE_HI = STRIPE_Y[-1] - DECK_HALF_W
+MARKS = [_mark(k) for k in range(N_STRIPES)] + [
+    {"name": "trimmed_edge", "position": [(MOW_X[0] + MOW_X[1]) / 2, round((_EDGE_HI + EDGE_Y) / 2, 4), MARK_Z],
+     "scale": [MOW_X[1] - MOW_X[0], round(_EDGE_HI - EDGE_Y, 4), 0.004], "color": [0.40, 0.68, 0.26]},
+]
+
 # ---- living things: dynamic props the test moves; name, size (x, y, z), colour, parking spot ----
 ACTORS = [
     {"name": "kid_1", "kind": "child", "size": [0.30, 0.38, 1.10], "color": [0.90, 0.15, 0.15], "park": [-2.5, 2.6]},

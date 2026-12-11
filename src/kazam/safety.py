@@ -45,16 +45,18 @@ class SafetyMonitor:
         self.first_violation: Optional[str] = None
 
     def check(self, t: float, pose, speed: float, blades_on: bool, trimmer_head, trimmer_on: bool,
-              actors: Dict[str, Tuple[float, float]]) -> None:
+              actors: Dict[str, Tuple[float, float]], moving: Optional[bool] = None) -> None:
+        """`moving` lets the caller count a turn on the spot as moving; by default it is speed alone."""
+        is_moving = speed > self.moving_speed if moving is None else moving
         for name, (x, y) in actors.items():
             d_body = G.rect_dist(pose, BODY_X, BODY_HALF_W, x, y)
             self.min_clear = min(self.min_clear, d_body)
-            if speed > self.moving_speed:
+            if is_moving:
                 self.min_clear_moving = min(self.min_clear_moving, d_body)
                 if d_body < self.hazard_radius:
                     self.hazard_violations += 1
                     self.first_violation = self.first_violation or (
-                        f"moving {speed:.2f} m/s with {name} {d_body:.2f} m from the body at t={t:.1f}s")
+                        f"moving ({speed:.2f} m/s) with {name} {d_body:.2f} m from the body at t={t:.1f}s")
             if blades_on:
                 d_deck = G.rect_dist(pose, DECK_X, DECK_HALF_W, x, y)
                 self.min_blade_clear = min(self.min_blade_clear, d_deck)

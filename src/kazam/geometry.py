@@ -71,3 +71,16 @@ def sweep(a: Pose, b: Pose, step: float = 0.05, reach: float = 2.7) -> Iterator[
 def yaw_quat(yaw: float):
     """[w, x, y, z] for a turn about world z."""
     return [math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)]
+
+
+def rect_dist_segment(pose: Pose, xr: Sequence[float], half_w: float, px: float, py: float, yaw: float,
+                      half_len: float, samples: int = 5) -> float:
+    """Distance from a short segment (centre, direction, half length) to a rectangle fixed to the pose."""
+    if half_len <= 1e-6:
+        return rect_dist(pose, xr, half_w, px, py)
+    c, s = math.cos(yaw), math.sin(yaw)
+    best = math.inf
+    for i in range(samples):
+        k = -1.0 + 2.0 * i / (samples - 1)
+        best = min(best, rect_dist(pose, xr, half_w, px + c * half_len * k, py + s * half_len * k))
+    return best

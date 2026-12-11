@@ -1,14 +1,14 @@
 """Can the roof arm tip the mower? A static check, because the simulator cannot show it.
 
 In Isaac the body rides on three virtual joints (x, y, yaw), so it cannot roll over
-whatever the arm does. This module answers the question on paper instead, for the
-worst case: the arm stretched out level in the worst direction, holding its rated
-payload, on a slope that tilts the machine toward the arm, while braking.
+whatever the arm does. This module answers the question on paper instead, and looks
+for the worst case: the arm stretched out in any direction, level or raised, holding
+its rated payload, on a slope falling in any direction, while braking or pulling away.
 
 Method (the same one crane load charts use):
   * every mass presses on the ground along tilted gravity; a slope of angle s moves
     each mass's ground point downhill by height * tan(s), and braking at b g moves it
-    forward by height * b;
+    forward by height * b (pulling away moves it back);
   * the machine stays on its wheels while the combined ground point (the zero-moment
     point) is inside the support polygon of the four tyre contacts;
   * margin = distance from that point to the nearest polygon edge (negative: tipped);
@@ -59,31 +59,35 @@ def _inside_sign(contacts) -> float:
 
 
 def masses(azimuth_deg: float, vehicle_mass_kg: float, arm_mass_kg: float, payload_kg: float,
-           reach_m: float = ARM["reach_m"]) -> List[Tuple[float, float, float, float]]:
-    """(mass, x, y, z) of the body, the arm and its payload with the arm level toward `azimuth_deg`."""
+           reach_m: float = ARM["reach_m"], pitch_deg: float = 0.0) -> List[Tuple[float, float, float, float]]:
+    """(mass, x, y, z) of the body, the arm and its payload with the arm straight, pointing toward
+    `azimuth_deg` and raised `pitch_deg` above level. On a slope a raised arm can be worse than a level one,
+    because height moves a mass's ground point downhill."""
     c, s = math.cos(math.radians(azimuth_deg)), math.sin(math.radians(azimuth_deg))
+    cp, sp = math.cos(math.radians(pitch_deg)), math.sin(math.radians(pitch_deg))
     mx, my, mz = ARM_MOUNT
     z = mz + ARM["shoulder_up_m"]
     ra = ARM["com_fraction"] * reach_m
     return [
         (vehicle_mass_kg, *VEHICLE["com"]),
-        (arm_mass_kg, mx + ra * c, my + ra * s, z),
-        (payload_kg, mx + reach_m * c, my + reach_m * s, z),
+        (arm_mass_kg, mx + ra * cp * c, my + ra * cp * s, z + ra * sp),
+        (payload_kg, mx + reach_m * cp * c, my + reach_m * cp * s, z + reach_m * sp),
     ]
 
 
 def analyze(azimuth_deg: float, slope_deg: float = 0.0, downhill_deg: float = None, brake_g: float = 0.0,
             vehicle_mass_kg: float = VEHICLE["mass_kg"], arm_mass_kg: float = ARM["mass_kg"],
-            payload_kg: float = ARM["payload_kg"]) -> Dict[str, float]:
-    """Margin and tipping safety factor for one arm direction, slope and braking level."""
+            payload_kg: float = ARM["payload_kg"], pitch_deg: float = 0.0) -> Dict[str, float]:
+    """Margin and tipping safety factor for one arm direction and pitch, one slope and one level of braking
+    (positive brake_g) or pulling away (negative)."""
     if downhill_deg is None:
-        downhill_deg = azimuth_deg                     # worst: the slope falls away under the arm
+        downhill_deg = azimuth_deg                     # the slope falls away under the arm
     t = math.tan(math.radians(slope_deg))
     dx, dy = math.cos(math.radians(downhill_deg)) * t, math.sin(math.radians(downhill_deg)) * t
     contacts = VEHICLE["contacts"]
     sign = _inside_sign(contacts)
     pts = []                                           # each mass's ground point
-    for m, x, y, z in masses(azimuth_deg, vehicle_mass_kg, arm_mass_kg, payload_kg):
+    for m, x, y, z in masses(azimuth_deg, vehicle_mass_kg, arm_mass_kg, payload_kg, pitch_deg=pitch_deg):
         pts.append((m, x + z * (dx + brake_g), y + z * dy))
     total = sum(m for m, _, _ in pts)
     zmp = (sum(m * x for m, x, _ in pts) / total, sum(m * y for m, _, y in pts) / total)
@@ -99,21 +103,35 @@ def analyze(azimuth_deg: float, slope_deg: float = 0.0, downhill_deg: float = No
 
 
 def worst_case(slope_deg: float = 15.0, brake_g: float = 0.5, **kw) -> Dict[str, float]:
-    """The worst arm direction (every 5 degrees) for a slope that falls away under the arm, while braking."""
+    """The lowest safety factor over: the arm's direction (every 10 degrees) and pitch (level to 60 degrees up),
+    the downhill direction (toward the arm, or 30 degrees to either side of it, or straight ahead, astern or to
+    either side), and braking versus pulling away at `brake_g`."""
     worst = None
-    for az in range(0, 360, 5):
-        r = analyze(float(az), slope_deg, None, brake_g, **kw)
-        if worst is None or r["safety_factor"] < worst["safety_factor"]:
-            worst = {**r, "arm_azimuth_deg": float(az)}
+    brakes = (0.0,) if brake_g == 0 else (brake_g, -brake_g)
+    for az in range(0, 360, 10):
+        downhills = {float(az), (az + 30.0) % 360, (az - 30.0) % 360, 0.0, 90.0, 180.0, 270.0} if slope_deg else {float(az)}
+        for pitch in (0.0, 20.0, 40.0, 60.0):
+            for downhill in downhills:
+                for b in brakes:
+                    r = analyze(float(az), slope_deg, downhill, b, pitch_deg=pitch, **kw)
+                    if worst is None or r["safety_factor"] < worst["safety_factor"]:
+                        worst = {**r, "arm_azimuth_deg": float(az), "arm_pitch_deg": pitch, "downhill_deg": downhill,
+                                 "accel_g": -b}
     return worst
 
 
 def tip_slope_deg(**kw) -> float:
-    """The slope at which the worst-case safety factor falls to 1 (the machine starts to tip), to 0.5 degrees."""
-    s = 0.0
-    while s < 60.0 and worst_case(s, 0.0, **kw)["safety_factor"] > 1.0:
-        s += 0.5
-    return s
+    """The slope at which the worst-case safety factor falls to 1 with no braking (the machine starts to tip)."""
+    lo, hi = 0.0, 60.0
+    if worst_case(hi, 0.0, **kw)["safety_factor"] > 1.0:
+        return hi
+    for _ in range(8):
+        mid = (lo + hi) / 2
+        if worst_case(mid, 0.0, **kw)["safety_factor"] > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    return round((lo + hi) / 2, 1)
 
 
 def report(vehicle_mass_kg: float = VEHICLE["mass_kg"], arm_mass_kg: float = ARM["mass_kg"],
@@ -131,9 +149,11 @@ def report(vehicle_mass_kg: float = VEHICLE["mass_kg"], arm_mass_kg: float = ARM
         "vehicle_mass_kg": kw["vehicle_mass_kg"], "arm_mass_kg": kw["arm_mass_kg"], "payload_kg": kw["payload_kg"],
         "arm_share_of_mass": round((kw["arm_mass_kg"] + kw["payload_kg"]) / kw["vehicle_mass_kg"], 3),
         "flat_safety_factor": r(flat["safety_factor"]), "flat_margin_m": r(flat["margin_m"]),
-        "case": f"{slope_deg:g} deg slope under the arm, {brake_g:g} g braking, arm level with rated payload",
+        "case": f"{slope_deg:g} deg slope in the worst direction, braking or pulling away at {brake_g:g} g, "
+                "arm stretched out in the worst direction with its rated payload",
         "worst_safety_factor": r(worst["safety_factor"]), "worst_margin_m": r(worst["margin_m"]),
-        "worst_arm_azimuth_deg": worst["arm_azimuth_deg"],
+        "worst_arm_azimuth_deg": worst["arm_azimuth_deg"], "worst_arm_pitch_deg": worst["arm_pitch_deg"],
+        "worst_downhill_deg": worst["downhill_deg"], "worst_accel_g": worst["accel_g"],
         "tips_at_slope_deg": tip_slope_deg(**kw),
         "min_safety_factor": float(min_factor),
         "ok": worst["safety_factor"] >= float(min_factor) and worst["margin_m"] > 0,

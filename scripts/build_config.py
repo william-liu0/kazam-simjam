@@ -41,6 +41,8 @@ def moving_box(name: str, size: list, color: list, xy: list, mass: float) -> dic
 
 def props() -> list:
     out = [fixed_box(scene.LAWN), fixed_box(scene.SIDEWALK)] + [fixed_box(s) for s in scene.SCENERY]
+    for m in scene.MARKS:  # stripe markers start hidden under the ground
+        out.append(fixed_box({**m, "position": [m["position"][0], m["position"][1], scene.MARK_HIDE_Z]}))
     for a in scene.ACTORS:
         out.append(moving_box(a["name"], a["size"], a["color"], a["park"], 25.0))
     for d, park in zip(scene.DEBRIS, scene.DEBRIS_PARK):
