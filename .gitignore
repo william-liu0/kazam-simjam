@@ -20,6 +20,9 @@ dist/
 # Keep heavy assets out of Git. Link to them or add a download step in the README.
 *.stl
 *.obj
+*.urdf
+*.xacro
+*.dae
 *.usd
 *.usda
 *.usdc
