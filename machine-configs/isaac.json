@@ -11,7 +11,7 @@
       "type": "registry",
       "name": "hackathons_kazam",
       "module_id": "hackathons:kazam",
-      "version": "latest"
+      "version": "0.1.4"
     }
   ],
   "packages": [

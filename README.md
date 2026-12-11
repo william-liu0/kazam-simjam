@@ -21,7 +21,7 @@ lawn is mowed, the edge is trimmed, the ball and the debris are dealt with and n
 
 - Simulator: Isaac Sim in the Viam cloud (`viam-labs:isaac-sim` 0.0.7-rc6)
 - Module: [`hackathons:kazam`](https://app.viam.com/module/hackathons/kazam), model `hackathons:kazam:simjam-test`
-  (0.1.4 is live; the config asks for `latest`)
+  (the config pins version 0.1.4, the release every result below was made with)
 - Team: Kazam
 - Videos: **all in [`Videos/`](Videos/)**: two videos of one passing run, from two cameras
 

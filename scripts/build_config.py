@@ -45,6 +45,9 @@ else:
 HACKATHONS_ORG = "6d6c7293-bc67-43e4-9c8b-31c76aac27d3"
 ROBOT_FILE = {"name": "kazam-mower-urdf", "version": "0.0.2", "urdf": "kazam_mower.urdf"}
 ISAAC_VERSION = "0.0.7-rc6"
+# The release of hackathons:kazam that this scene and these packages were verified with. It is pinned, not "latest":
+# a newer release may expect another scene.
+KAZAM_VERSION = "0.1.4"
 # The organisation's fragment that keeps a cloud simulation from idling out.
 KEEP_SIM_RUNNING = "7cd2adb4-38a7-431b-a511-70176b5d9ede"
 ASSETS_DIR = ROOT / "build" / "estate-assets"
@@ -405,7 +408,7 @@ def build(arm: bool = True, assets_version: str | None = None, lighting: str = "
         "modules": [
             {"type": "registry", "name": "viam-labs_isaac-sim", "module_id": "viam-labs:isaac-sim",
              "version": ISAAC_VERSION, "first_run_timeout": "2h0m0s"},
-            {"type": "registry", "name": "hackathons_kazam", "module_id": "hackathons:kazam", "version": "latest"},
+            {"type": "registry", "name": "hackathons_kazam", "module_id": "hackathons:kazam", "version": KAZAM_VERSION},
         ],
         "packages": packages,
         "components": components,
