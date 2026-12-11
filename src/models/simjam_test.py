@@ -1,8 +1,9 @@
 """The simjam-test service: an autonomous lawn mower test in Isaac Sim.
 
 `run` mows four stripes, stops (blades off) for children and a dog crossing the
-lawn, raises the deck over debris, then trims the lawn edge. It passes only if
-coverage, safety, debris, edge trim, geofence and time all hold.
+lawn, picks debris up with the roof arm (or raises the deck over it), then trims
+the lawn edge. It passes only if coverage, safety, debris, edge trim, geofence
+and time all hold.
 
     {"command": "reset"}                         -> {"reset": true, "seed": ..., "debris": [...]}
     {"command": "reset", "seed": 7}              -> the same scene every time for seed 7
@@ -23,6 +24,7 @@ from viam.components.arm import Arm
 from viam.components.base import Base
 from viam.components.camera import Camera
 from viam.components.generic import Generic as GenericComponent
+from viam.components.gripper import Gripper
 from viam.components.movement_sensor import MovementSensor
 from viam.logging import getLogger
 from viam.proto.app.robot import ComponentConfig
@@ -46,6 +48,7 @@ DEFAULTS = {
     "base": scene.BASE,
     "odometry": scene.ODOMETRY,
     "arm": scene.ARM,
+    "tool": scene.TOOL,
     "default_seed": 1,
     "vla": DEFAULT_VLA,
     **MISSION_DEFAULTS,
@@ -92,9 +95,11 @@ def parse_sim_time(readings: Mapping) -> Optional[float]:
 class ViamSim:
     """The mission's Sim interface on the real resources."""
 
-    def __init__(self, base: Base, odo: MovementSensor, world: GenericComponent, arm: Optional[Arm]):
-        self.base, self.odo, self.world, self.arm = base, odo, world, arm
+    def __init__(self, base: Base, odo: MovementSensor, world: GenericComponent, arm: Optional[Arm],
+                 tool: Optional[Gripper] = None):
+        self.base, self.odo, self.world, self.arm, self.tool = base, odo, world, arm, tool
         self.has_arm = arm is not None
+        self.has_tool = arm is not None and tool is not None
 
     def now(self) -> float:
         return time.monotonic()
@@ -125,6 +130,16 @@ class ViamSim:
     async def move_arm(self, joints_deg) -> None:
         await self.arm.move_to_joint_positions(JointPositions(values=list(joints_deg)))
 
+    async def grab(self) -> bool:
+        return bool(await self.tool.grab())
+
+    async def release(self) -> None:
+        await self.tool.open()
+
+    async def get_prop(self, name):
+        reply = await self.world.do_command({"command": "get_prop_pose", "prop": name})
+        return _xyz(reply["pose"]["position"])
+
 
 class SimJamTest(Generic, EasyResource):
     # The middle part is your module's name. scripts/rename.py sets it here, in meta.json and in the machine configs.
@@ -154,10 +169,10 @@ class SimJamTest(Generic, EasyResource):
 
     @classmethod
     def validate_config(cls, config: ComponentConfig) -> Tuple[Sequence[str], Sequence[str]]:
-        """Required: world, base, odometry. Optional: the trim arm and the VLA cameras."""
+        """Required: world, base, odometry. Optional: the roof arm, its tool and the VLA cameras."""
         a = cls._attrs(config)
         required = [str(a["world"]), str(a["base"]), str(a["odometry"])]
-        optional = ([str(a["arm"])] if a.get("arm") else []) + [str(c) for c in a["vla"].get("cameras") or []]
+        optional = [str(a[k]) for k in ("arm", "tool") if a.get(k)] + [str(c) for c in a["vla"].get("cameras") or []]
         return required, optional
 
     def reconfigure(self, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]) -> None:
@@ -166,12 +181,13 @@ class SimJamTest(Generic, EasyResource):
         base = dependencies[Base.get_resource_name(str(self.cfg["base"]))]
         odo = dependencies[MovementSensor.get_resource_name(str(self.cfg["odometry"]))]
         arm = dependencies.get(Arm.get_resource_name(str(self.cfg["arm"]))) if self.cfg.get("arm") else None
+        tool = dependencies.get(Gripper.get_resource_name(str(self.cfg["tool"]))) if self.cfg.get("tool") else None
         cams = {}
         for name in self.cfg["vla"].get("cameras") or []:
             cam = dependencies.get(Camera.get_resource_name(str(name)))
             if cam is not None:
                 cams[str(name)] = cam
-        self.sim = ViamSim(base, odo, world, arm)
+        self.sim = ViamSim(base, odo, world, arm, tool)
         self.vla = VlaRunner(self.cfg["vla"], cams)
         self.needs_reset = True
 
@@ -254,6 +270,7 @@ class SimJamTest(Generic, EasyResource):
             return {"options": SCENARIOS,
                     "examples": [{"command": "run"}, {"command": "run", "perception": False},
                                  {"command": "run", "sensor_range_m": 1.0}, {"command": "run", "seed": 3},
+                                 {"command": "run", "pickup": False},
                                  {"command": "run", "actors": False, "debris": False}]}
         if cmd == "vla_status":
             return self.vla.status()

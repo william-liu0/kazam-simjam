@@ -1,15 +1,24 @@
 """A pure-Python stand-in for the simulator: a simulated clock, a lagged base, stored prop poses."""
 
+import asyncio
 import math
 from typing import Dict, List, Optional
+
+from .scene import TRAY, TRIM_TOOL
 
 
 class FakeSim:
     has_arm = False
+    has_tool = False
 
-    def __init__(self, lag_s: float = 0.15, step_s: float = 0.005, has_arm: bool = False, report_sim_time: bool = True):
+    def __init__(self, lag_s: float = 0.15, step_s: float = 0.005, has_arm: bool = False, report_sim_time: bool = True,
+                 has_tool: bool = False, grab_works: bool = True, arm_move_s: float = 2.0):
         self.lag_s, self.step_s = lag_s, step_s
         self.has_arm = has_arm
+        self.has_tool = has_tool and has_arm
+        self.grab_works = grab_works
+        self.arm_move_s = arm_move_s
+        self.held: Optional[str] = None
         self.report_sim_time = report_sim_time
         self.t = 0.0
         self.x = self.y = self.yaw = 0.0
@@ -59,9 +68,43 @@ class FakeSim:
         self.cmd = (0.0, 0.0)
 
     async def move_arm(self, joints_deg) -> None:
+        """Takes arm_move_s of simulated time. The mission keeps ticking meanwhile, so just wait for the clock."""
         self._count("move_arm")
         self.arm_moves.append(list(joints_deg))
-        await self.sleep(2.0)
+        end = self.t + self.arm_move_s
+        while self.t < end - 1e-9:
+            await asyncio.sleep(0)
+
+    def _tool_xy(self):
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        return self.x + c * TRIM_TOOL[0] - s * TRIM_TOOL[1], self.y + s * TRIM_TOOL[0] + c * TRIM_TOOL[1]
+
+    async def grab(self) -> bool:
+        """Attach the loose prop under the tool, if one is within 0.15 m of it."""
+        self._count("grab")
+        if not self.grab_works:
+            return False
+        tx, ty = self._tool_xy()
+        best = None
+        for name, pr in self.props.items():
+            x, y, z = pr["position"]
+            d = math.hypot(x - tx, y - ty)
+            if z < 0.2 and d < 0.15 and (best is None or d < best[0]):
+                best = (d, name)
+        self.held = best[1] if best else None
+        return self.held is not None
+
+    async def release(self) -> None:
+        self._count("release")
+        if self.held:
+            c, s = math.cos(self.yaw), math.sin(self.yaw)
+            self.props[self.held]["position"] = [self.x + c * TRAY[0] - s * TRAY[1], self.y + s * TRAY[0] + c * TRAY[1],
+                                                 TRAY[2] + 0.02]
+            self.held = None
+
+    async def get_prop(self, name: str):
+        self._count("get_prop")
+        return tuple(self.props[name]["position"])
 
     def prop(self, name: str) -> Optional[dict]:
         return self.props.get(name)

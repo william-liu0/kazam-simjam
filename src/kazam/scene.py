@@ -20,8 +20,9 @@ BODY_HALF_W = 1.08
 DECK_X = (0.60, 1.65)         # the cutting deck sits under the front half
 DECK_HALF_W = 0.99            # 78-inch cut
 ARM_MOUNT = (0.64, -0.40, 1.3955)   # the arm_mount link of the URDF: roof, right of centre
-TRIM_TOOL = (0.64, -1.25)     # where the trimmer head hangs in the trim pose: right of the body
+TRIM_TOOL = (0.64, -1.25)     # where the tool tip hangs in the trim / pick pose: right of the body
 TRIM_RADIUS = 0.25            # string-trimmer swath radius
+TRAY = (0.05, 0.0, 1.38)      # where the arm drops debris: the flat roof behind the arm
 
 # ---- the mowing plan ----
 STRIPE_PITCH = 1.88
@@ -52,15 +53,17 @@ SCENERY = [
 ACTORS = [
     {"name": "kid_1", "kind": "child", "size": [0.30, 0.38, 1.10], "color": [0.90, 0.15, 0.15], "park": [-2.5, 2.6]},
     {"name": "kid_2", "kind": "child", "size": [0.30, 0.38, 1.25], "color": [0.15, 0.35, 0.90], "park": [-2.5, 3.4]},
-    {"name": "dog_1", "kind": "dog", "size": [0.75, 0.28, 0.50], "color": [0.80, 0.60, 0.25], "park": [16.0, 2.8]},
+    {"name": "dog_1", "kind": "dog", "size": [0.75, 0.28, 0.50], "color": [0.80, 0.60, 0.25], "park": [17.5, 4.5]},
 ]
 
-# ---- debris: small dynamic props lying on the lawn; kept between the wheel tracks of a stripe ----
+# ---- debris: small loose props. Each lies beside an even stripe (the mower passes it on its right,
+# where the arm reaches the ground) and in a wheel track of the next stripe, so it has to go. ----
 DEBRIS = [
-    {"name": "stick_1", "kind": "stick", "size": [0.40, 0.04, 0.025], "color": [0.40, 0.26, 0.13], "mass": 0.15},
-    {"name": "stone_1", "kind": "stone", "size": [0.09, 0.07, 0.025], "color": [0.55, 0.55, 0.55], "mass": 0.30},
+    {"name": "stick_1", "kind": "stick", "size": [0.50, 0.08, 0.025], "color": [0.40, 0.26, 0.13], "mass": 0.3},
+    {"name": "stone_1", "kind": "stone", "size": [0.18, 0.15, 0.025], "color": [0.55, 0.55, 0.55], "mass": 0.8},
 ]
-DEBRIS_LATERAL = 0.40         # debris is placed within this distance of a stripe's centre line
+DEBRIS_STRIPES = [0, 2]       # item i lies beside stripe DEBRIS_STRIPES[i % 2], at lateral offset TRIM_TOOL[1]
+DEBRIS_LATERAL = 0.40         # (kept for older configs) half-width of the band debris may lie in
 DEBRIS_PARK = [[-3.1, 1.2], [-3.1, 1.5]]
 
 # ---- names of the Viam resources the test uses ----
@@ -68,4 +71,5 @@ WORLD = "sim-world"
 BASE = "mower-base"
 ODOMETRY = "odometry"
 ARM = "trim-arm"
+TOOL = "trim-tool"
 EYES = ["eye-left", "eye-right"]

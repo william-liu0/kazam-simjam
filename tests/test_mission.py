@@ -8,12 +8,36 @@ from kazam.fakeworld import FakeSim  # noqa: E402
 from kazam.mission import Mission, reset_scene  # noqa: E402
 
 
-def run(seed=1, **opts):
+def run(seed=1, sim=None, **opts):
     async def go():
-        sim = FakeSim()
-        scene = await reset_scene(sim, seed, opts)
-        return await Mission(sim, opts, scene).run()
+        s = sim or FakeSim()
+        scene = await reset_scene(s, seed, opts)
+        return await Mission(s, opts, scene).run()
     return asyncio.run(go())
+
+
+def test_arm_collects_debris_and_trims():
+    r = run(1, sim=FakeSim(has_arm=True, has_tool=True))
+    assert r["passed"], r["summary"]
+    m = r["metrics"]
+    assert sorted(m["debris_collected"]) == ["stick_1", "stone_1"], m["timeline"]
+    assert m["debris_deck_raises"] == 0
+    assert m["arm_used"] and m["edge_trim"] >= 0.9
+
+
+def test_failed_grab_falls_back_to_raising_the_deck():
+    r = run(1, sim=FakeSim(has_arm=True, has_tool=True, grab_works=False))
+    assert r["passed"], r["summary"]
+    m = r["metrics"]
+    assert m["debris_collected"] == [] and m["debris_mowed_over"] == 0
+    assert m["debris_deck_raises"] == 2 and sorted(m["pickup_failures"]) == ["stick_1", "stone_1"]
+
+
+def test_arm_seeds_pass():
+    for seed in (2, 3, 7):
+        r = run(seed, sim=FakeSim(has_arm=True, has_tool=True))
+        assert r["passed"], (seed, r["summary"])
+        assert len(r["metrics"]["debris_collected"]) == 2, (seed, r["metrics"]["timeline"])
 
 
 def test_default_seed_passes():

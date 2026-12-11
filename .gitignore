@@ -38,3 +38,6 @@ viam.json
 
 # Left behind by `viam module reload`
 .VIAM_RELOAD_ARCHIVE.tar.gz
+
+# Claude Code session state
+.claude/

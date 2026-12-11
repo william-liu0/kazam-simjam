@@ -9,9 +9,14 @@ A Sim provides:
     async stop()
     async set_prop(name, position_xyz, orientation_wxyz)
     async world_reset()
-    async move_arm(joints_deg)          only called when has_arm
+    async move_arm(joints_deg)          only called when has_arm; returns when the move is done
+    has_tool: bool                      a suction tool on the arm
+    async grab() -> bool                only called when has_tool: attach the prop under the tool
+    async release()
+    async get_prop(name) -> (x, y, z)   a prop's position now
 """
 
+import asyncio
 import math
 import random
 from typing import Callable, Dict, List, Optional
@@ -20,7 +25,7 @@ from . import geometry as G
 from .actors import plan_actors, positions as actor_positions
 from .coverage import Coverage, EdgeTrim
 from .safety import Perception, SafetyMonitor
-from .scene import (ACTORS, BODY_HALF_W, BODY_X, DEBRIS, DEBRIS_LATERAL, DEBRIS_PARK, DECK_HALF_W, DECK_X,
+from .scene import (ACTORS, ARM_MOUNT, BODY_HALF_W, BODY_X, DEBRIS, DEBRIS_PARK, DEBRIS_STRIPES, DECK_HALF_W, DECK_X,
                     LAWN, STRIPE_PITCH, STRIPE_X, STRIPE_Y, TRIM_BASE_Y, TRIM_RADIUS, TRIM_TOOL)
 
 DEFAULTS = {
@@ -48,8 +53,15 @@ DEFAULTS = {
     "min_edge_trim": 0.90,
     "time_limit_s": 240.0,
     "settle_s": 1.0,
+    # UR20 joint angles in degrees, verified on the live machine. In the trim / pick pose the tool tip is at
+    # TRIM_TOOL beside the body, 0.12 m above the ground; hover is the same spot 0.45 m up; drop is over the roof.
     "trim_joints_deg": [76.3, 28.9, 42.7, 18.4, 90.0, -23.7],
+    "hover_joints_deg": [76.3, 4.0, 76.1, 9.9, 90.0, -23.7],
+    "drop_joints_deg": [-50.5, -69.4, 111.6, 47.8, 90.0, -25.5],
     "stow_joints_deg": [-60.0, 0.0, 170.0, 60.0, 0.0, 0.0],
+    "pickup": True,
+    "pick_window_m": 0.20,
+    "pan_sign": 1.0,
 }
 
 # Run options a `run` command may override, and what each one proves.
@@ -60,6 +72,7 @@ SCENARIOS = {
     "detect_delay_s": "Perception latency in seconds (default 0.3).",
     "actors": "false: no living things cross the lawn (clean coverage run).",
     "debris": "false: no debris on the lawn.",
+    "pickup": "false: the arm does not pick debris up; the mower raises its deck over it instead.",
     "min_coverage": "Coverage threshold (default 0.90). 0.99 makes a normal run fail on coverage.",
     "min_edge_trim": "Edge-trim threshold (default 0.90).",
     "time_limit_s": "Time limit (default 240). A small value proves the run fails on time.",
@@ -74,23 +87,23 @@ FENCE_X = (-3.3, 16.8)
 
 
 def place_debris(seed: int, enabled: bool = True) -> List[dict]:
-    """Seeded debris spots: item i on stripe 1 + i % 2, x in [3, 10], within DEBRIS_LATERAL, >= 2 m apart."""
+    """Seeded debris spots. Item i lies beside stripe DEBRIS_STRIPES[i % 2], x in [3, 10], on the line the arm's
+    tool runs along (TRIM_TOOL[1] to the mower's right), which is a wheel track of the next stripe."""
     rng = random.Random(seed * 104729 + 3)
     out: List[dict] = []
     for i, d in enumerate(DEBRIS):
+        r, z = max(d["size"][:2]) / 2, d["size"][2] / 2 + 0.01
         if not enabled:
             x, y = DEBRIS_PARK[i % len(DEBRIS_PARK)]
-            out.append({"name": d["name"], "x": x, "y": y, "yaw": 0.0, "active": False,
-                        "r": max(d["size"][:2]) / 2, "z": d["size"][2] / 2 + 0.01})
+            out.append({"name": d["name"], "x": x, "y": y, "yaw": 0.0, "active": False, "r": r, "z": z})
             continue
-        stripe = 1 + i % 2
-        for _ in range(200):
-            x = rng.uniform(3.0, 10.0)
-            y = STRIPE_Y[stripe] + rng.uniform(-DEBRIS_LATERAL, DEBRIS_LATERAL)
-            if all(math.hypot(x - o["x"], y - o["y"]) >= 2.0 for o in out if o["active"]):
-                break
-        out.append({"name": d["name"], "x": round(x, 3), "y": round(y, 3), "yaw": round(rng.uniform(-math.pi, math.pi), 3),
-                    "active": True, "r": max(d["size"][:2]) / 2, "z": d["size"][2] / 2 + 0.01})
+        stripe = DEBRIS_STRIPES[i % len(DEBRIS_STRIPES)]
+        x = rng.uniform(3.0, 10.0)
+        y = STRIPE_Y[stripe] + TRIM_TOOL[1]
+        # a stick lies roughly along the stripe, so the tool cannot miss it sideways
+        yaw = rng.uniform(-0.2, 0.2) if d["kind"] == "stick" else rng.uniform(-math.pi, math.pi)
+        out.append({"name": d["name"], "x": round(x, 3), "y": round(y, 3), "yaw": round(yaw, 3),
+                    "active": True, "r": r, "z": z, "half_w": min(d["size"][:2]) / 2})
     return out
 
 
@@ -160,6 +173,12 @@ class Mission:
         self._debris_window: set = set()
         self.arm_used = False
         self.arm_error: Optional[str] = None
+        self._arm_task: Optional[asyncio.Task] = None
+        self._arm_label = ""
+        self._arm_seg = -1
+        self.collected: List[str] = []
+        self.pick_attempts = 0
+        self.pick_failures: List[str] = []
         self.coverage = Coverage()
         self.edge = EdgeTrim()
         c = self.cfg
@@ -243,29 +262,115 @@ class Mission:
             self.clear_since = None
         return True
 
-    async def handle_debris(self, pose, seen: Dict[str, tuple]):
-        """V1: raise the deck (blades off) around detected debris and creep past it.
+    def can_pick(self) -> bool:
+        return bool(self.cfg["pickup"]) and getattr(self.sim, "has_arm", False) and getattr(self.sim, "has_tool", False)
 
-        Returns (deck_allowed, speed_cap or None). Replace this with an arm pickup later.
+    async def handle_debris(self, pose, seen: Dict[str, tuple]):
+        """Decide what to do about detected debris on a mowing stripe.
+
+        Returns (deck_allowed, speed_cap or None, hold). With an arm and a tool, debris lying on the tool's line
+        beside the mower is picked up: the mower slows, stops with the tool over it, and the arm lifts it into the
+        roof tray. Anything else that would pass under the deck gets the deck raised (blades off) while it passes.
         """
         m = float(self.cfg["debris_margin_m"])
-        allowed, cap = True, None
+        win = float(self.cfg["pick_window_m"])
+        allowed, cap, hold = True, None, False
+        facing = abs(G.wrap(pose[2])) < math.radians(8)      # picks happen on +x stripes
         for d in self.debris:
             if d["name"] not in seen:
                 continue
             lx, ly = G.to_local(pose, d["x"], d["y"])
+            ds = lx - TRIM_TOOL[0]                           # distance still to drive until the tool is over it
+            if (self.can_pick() and facing and not d.get("no_pick") and abs(ly - TRIM_TOOL[1]) <= win
+                    and -0.25 < ds < 6.0):
+                if ds > 0.03:
+                    c = max(0.08, 0.7 * ds + 0.05)           # ease in: about 0.1 m/s over the last few centimetres
+                    cap = c if cap is None else min(cap, c)
+                else:
+                    hold = True
+                    if self._arm_task is None and self.speed < 0.05:
+                        self._start_arm(self._pickup(d), f"picking up {d['name']}")
+                continue
             if abs(ly) > DECK_HALF_W + d["r"] + m:
                 continue
             start, end = DECK_X[1] + m + d["r"], DECK_X[0] - m - d["r"]
             if end < lx < start:
-                allowed, cap = False, float(self.cfg["creep_mps"])
+                allowed = False
+                c = float(self.cfg["creep_mps"])
+                cap = c if cap is None else min(cap, c)
                 if d["name"] not in self._debris_window:
                     self._debris_window.add(d["name"])
                     self.debris_raises += 1
                     self._log(f"deck up over {d['name']}")
             elif start <= lx < start + 1.2:
-                cap = float(self.cfg["creep_mps"])
-        return allowed, cap
+                c = float(self.cfg["creep_mps"])
+                cap = c if cap is None else min(cap, c)
+        return allowed, cap, hold
+
+    # ---- the arm: every move runs as a task so the mission keeps ticking (actors move, safety is graded) ----
+
+    def _start_arm(self, coro, label: str) -> None:
+        self._arm_label = label
+        self._arm_task = asyncio.ensure_future(coro)
+        self._log(label)
+
+    def _reap_arm(self) -> None:
+        """Clear a finished arm task; an arm failure is recorded, never raised."""
+        task, self._arm_task = self._arm_task, None
+        try:
+            task.result()
+        except Exception as e:
+            self.arm_error = f"{type(e).__name__}: {e}"
+            self._log(f"arm error during {self._arm_label}: {self.arm_error}")
+
+    async def _arm_to(self, pose_name: str) -> None:
+        joints = self.cfg.get(f"{pose_name}_joints_deg")
+        if not joints:
+            return
+        await self.sim.move_arm([float(j) for j in joints])
+        self.arm_used = True
+
+    async def _pickup(self, d: dict) -> None:
+        """Lift one piece of debris into the roof tray. The base is already stopped."""
+        c = self.cfg
+        name = d["name"]
+        self.pick_attempts += 1
+        x, y, yaw, _ = await self.sim.read_pose()
+        lx, _ly = G.to_local((x, y, yaw), d["x"], d["y"])
+        # The base stops within a few centimetres; the shoulder pan takes up what is left along the stripe.
+        radial = abs(TRIM_TOOL[1] - ARM_MOUNT[1])
+        pan = float(c["pan_sign"]) * math.degrees(math.asin(G.clamp((lx - TRIM_TOOL[0]) / radial, -0.35, 0.35)))
+        hover = [float(j) for j in c["hover_joints_deg"]]
+        pick = [float(j) for j in c["trim_joints_deg"]]
+        hover[0] += pan
+        pick[0] += pan
+        ok = False
+        try:
+            await self.sim.move_arm(hover)
+            await self.sim.move_arm(pick)
+            ok = bool(await self.sim.grab())
+            await self.sim.move_arm(hover)
+            if ok:
+                await self.sim.move_arm([float(j) for j in c["drop_joints_deg"]])
+                await self.sim.release()
+                await self.sim.sleep(0.6)
+                px, py, pz = await self.sim.get_prop(name)
+                ok = pz > 0.8                                # it is on the roof, not back on the lawn
+                if ok:
+                    d["x"], d["y"] = px, py
+        finally:
+            self.arm_used = True
+            try:
+                await self.sim.move_arm([float(j) for j in c["stow_joints_deg"]])
+            finally:
+                if ok:
+                    self.collected.append(name)
+                    self.debris = [o for o in self.debris if o["name"] != name]
+                    self._log(f"collected {name} (pan {pan:+.1f} deg)")
+                else:
+                    d["no_pick"] = True                      # fall back to raising the deck over it
+                    self.pick_failures.append(name)
+                    self._log(f"could not pick {name}; will raise the deck over it")
 
     # ---- control ----
 
@@ -315,19 +420,6 @@ class Mission:
         dw = float(c["yaw_accel_radps2"]) * dt
         self.w_cmd += G.clamp(w_t - self.w_cmd, -dw, dw)
 
-    async def _do_arm(self, seg) -> None:
-        joints = self.cfg.get("trim_joints_deg" if seg["pose"] == "trim" else "stow_joints_deg")
-        if not getattr(self.sim, "has_arm", False) or not joints:
-            return
-        try:
-            await self.sim.stop()
-            await self.sim.move_arm([float(j) for j in joints])
-            self.arm_used = True
-            self._log(f"arm -> {seg['pose']}")
-        except Exception as e:  # the arm is optional: never let it break the run
-            self.arm_error = f"{type(e).__name__}: {e}"
-            self._log(f"arm error: {self.arm_error}")
-
     async def _move_one_actor(self, true_pos: Dict[str, tuple]) -> None:
         if not self.actor_plans:
             return
@@ -362,12 +454,6 @@ class Mission:
         next_wall = wall0
         while self.seg_i < len(self.plan):
             seg = self.plan[self.seg_i]
-            if seg["kind"] == "arm":
-                self.phase = seg["name"]
-                await self._do_arm(seg)
-                self.seg_i += 1
-                continue
-
             x, y, yaw, st = await self.sim.read_pose()
             self.t = (st - sim0) if (st is not None and sim0 is not None) else (self.sim.now() - wall0)
             pose = (x, y, yaw)
@@ -394,28 +480,41 @@ class Mission:
             seen_living = {n: v for n, v in seen.items() if n in living}
             hold = self.living_policy(seen_living, pose)
 
+            if self._arm_task is not None and self._arm_task.done():
+                self._reap_arm()
             tool = seg.get("tool")
             speed = {"deck": float(c["mow_mps"]), "trimmer": float(c["trim_mps"])}.get(tool, float(c["transit_mps"]))
-            deck_ok = True
+            deck_ok, pick_hold = True, False
             if tool == "deck":
-                deck_ok, cap = await self.handle_debris(pose, seen)
+                deck_ok, cap, pick_hold = await self.handle_debris(pose, seen)
                 if cap is not None:
                     speed = min(speed, cap)
 
-            if seg["kind"] == "drive":
+            if seg["kind"] == "arm":
+                # start the move once, stand still while it runs, go on when it is done
+                if self._arm_seg != self.seg_i and self._arm_task is None:
+                    self._arm_seg = self.seg_i
+                    if getattr(self.sim, "has_arm", False):
+                        self._start_arm(self._arm_to(seg["pose"]), seg["name"])
+                v_t, w_t, done = 0.0, 0.0, self._arm_task is None
+            elif seg["kind"] == "drive":
                 v_t, w_t, done = self._drive_ctrl(pose, seg, speed)
             else:
                 v_t, w_t, done = self._spin_ctrl(yaw, seg)
 
+            arm_busy = self._arm_task is not None
+            if arm_busy or pick_hold:
+                v_t = w_t = 0.0
+                done = done and seg["kind"] == "arm" and not arm_busy
             if hold:
                 v_t = w_t = 0.0
                 done = False
                 self.wait_s += dt
                 self.phase = f"waiting for {self.waiting_for}"
             else:
-                self.phase = seg["name"]
-            self.blades_on = tool == "deck" and not hold and deck_ok and not done
-            self.trimmer_on = tool == "trimmer" and not hold and not done
+                self.phase = self._arm_label if arm_busy else seg["name"]
+            self.blades_on = tool == "deck" and not hold and deck_ok and not done and not arm_busy and not pick_hold
+            self.trimmer_on = tool == "trimmer" and not hold and not done and not arm_busy
             if done:
                 self.seg_i += 1
                 self._log(f"done: {seg['name']}")
@@ -431,8 +530,9 @@ class Mission:
 
             deck_prev, trim_prev = self.blades_on, self.trimmer_on
             last_pose, last_t = pose, self.t
-            next_wall += tick
+            next_wall = max(next_wall + tick, self.sim.now())       # never try to catch up after a slow tick
             await self.sim.sleep(max(0.0, next_wall - self.sim.now()))
+            await asyncio.sleep(0)                                  # let a running arm task take its turn
 
         self.blades_on = self.trimmer_on = False
         self.phase = "done"
@@ -440,6 +540,14 @@ class Mission:
             await self.sim.stop()
         except Exception:
             pass
+        if self._arm_task is not None:
+            if not self._arm_task.done():
+                self._arm_task.cancel()
+            try:
+                await self._arm_task
+            except BaseException:
+                pass
+            self._arm_task = None
         return self.result(timed_out)
 
     def result(self, timed_out: bool) -> dict:
@@ -464,12 +572,15 @@ class Mission:
             "blade_violations": s.blade_violations,
             "debris_mowed_over": len(self.debris_mowed),
             "debris_deck_raises": self.debris_raises,
+            "debris_collected": list(self.collected),
+            "pickup_attempts": self.pick_attempts,
+            "pickup_failures": list(self.pick_failures),
             "detected": sorted(self.perception.ever),
             "geofence_excursions": self.fence_excursions,
             "arm_used": self.arm_used,
             "perception": bool(c["perception"]),
             "sensor_range_m": float(c["sensor_range_m"]),
-            "debris": [{k: d[k] for k in ("name", "x", "y")} for d in self.debris],
+            "debris_left": [{k: d[k] for k in ("name", "x", "y")} for d in self.debris],
             "timeline": self.timeline[-40:],
         }
         if self.arm_error:
@@ -490,7 +601,8 @@ class Mission:
         if not failed:
             mc = metrics["min_clearance_moving_m"]
             summary = (f"PASS: mowed {cov:.1%}, trimmed {edge:.0%} of the edge, stopped {self.stops} time(s) for "
-                       f"people/animals, min clearance while moving {mc if mc is not None else '-'} m.")
+                       f"people/animals (min clearance while moving {mc if mc is not None else '-'} m), "
+                       f"arm collected {len(self.collected)} piece(s) of debris.")
             return {"passed": True, "summary": summary, "metrics": metrics}
         first = next(msg for name, ok, msg in checks if not ok)
         return {"passed": False, "summary": f"FAIL: {first}", "metrics": metrics}
