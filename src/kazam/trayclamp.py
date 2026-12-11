@@ -12,15 +12,29 @@ ClampedSim wraps the mission's Sim and works the pads by one rule, which needs n
 
 So after every `release()` the pads close on what lies on their slots, and after every successful `grab()` they
 open, which also frees a piece the arm has just taken from the tray. A pad with nothing on it simply stays open.
+When the wrapped Sim can say where the tool tip is (tool_xy(), world metres) and where the mower is (read_pose()),
+a grab opens only the pads whose slot lies within NEAR_M of the tip, so a piece the arm takes off the lawn (the
+ball) leaves what lies on the tray clamped; when the tip is unknown, every pad opens.
 """
 
+import math
 from typing import List, Optional, Sequence
+
+try:
+    from .estate import TRAY_SLOTS as _TRAY_SLOTS
+except Exception:  # pragma: no cover - depends on what else is in the tree
+    _TRAY_SLOTS = None
+
+NEAR_M = 0.15                  # a pad opens on a grab when its slot is this close to the tool tip (base axes)
 
 
 class ClampedSim:
-    def __init__(self, sim, clamps: Sequence, settle_s: float = 0.5, log=None):
+    def __init__(self, sim, clamps: Sequence, settle_s: float = 0.5, log=None, slots: Optional[Sequence] = None):
         self._sim = sim
         self._clamps = list(clamps)
+        # pad i lies under slot i, in base axes (x forward, y left, metres)
+        src = slots if slots is not None else (_TRAY_SLOTS or [])
+        self._slots = [(float(p[0]), float(p[1])) for p in src]
         self._closed: List[bool] = [False] * len(self._clamps)
         self.settle_s = settle_s
         self._log = log
@@ -41,10 +55,33 @@ class ClampedSim:
             except Exception:
                 pass
 
-    async def _open_pads(self) -> None:
+    async def _tip_base(self):
+        """The tool tip in base axes, or None when the wrapped Sim cannot tell."""
+        tool_xy = getattr(self._sim, "tool_xy", None)
+        read_pose = getattr(self._sim, "read_pose", None)
+        if not (callable(tool_xy) and callable(read_pose)):
+            return None
+        try:
+            tip = await tool_xy()
+            if tip is None:
+                return None
+            x, y, yaw = (await read_pose())[:3]
+        except Exception:
+            return None
+        dx, dy = float(tip[0]) - x, float(tip[1]) - y
+        c, s = math.cos(yaw), math.sin(yaw)
+        return c * dx + s * dy, -s * dx + c * dy
+
+    async def _open_pads(self, near=None) -> None:
+        """Open the closed pads; with `near` (the tool tip in base axes) only those whose slot is within NEAR_M
+        of it (a pad without a known slot opens too)."""
         for i, c in enumerate(self._clamps):
             if not self._closed[i]:
                 continue
+            if near is not None and i < len(self._slots):
+                sx, sy = self._slots[i]
+                if math.hypot(sx - near[0], sy - near[1]) > NEAR_M:
+                    continue
             try:
                 await c.open()
             except Exception as e:
@@ -62,8 +99,8 @@ class ClampedSim:
 
     async def grab(self) -> bool:
         ok = bool(await self._sim.grab())
-        if ok:                                      # the arm has it: no pad may pull against the arm
-            await self._open_pads()
+        if ok:                                      # the arm has it: no pad under it may pull against the arm
+            await self._open_pads(await self._tip_base())
         return ok
 
     async def release(self) -> None:

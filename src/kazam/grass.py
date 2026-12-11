@@ -29,7 +29,7 @@ FALLBACK_REGROW_S = 120.0
 FALLBACK_FILE = "grass_tile.usda"
 
 CUT_EPS = 0.05          # a tile counts as newly cut only if it stood above 5 percent height
-MOVE_EPS_Z = 0.04       # a regrowth step is worth sending once z moved by at least 4 cm: the simulator applies
+MOVE_EPS_Z = 0.03       # a regrowth step is worth sending once z moved by at least 3 cm: the simulator applies
                         # about 15 prop moves a second in all, so 60 regrowing blocks must not ask for more
 _TOL = 1e-9
 

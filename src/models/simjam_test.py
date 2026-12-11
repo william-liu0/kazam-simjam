@@ -12,7 +12,7 @@ stability and time all hold.
     {"command": "run"}                           -> {"passed": bool, "summary": "<one line>", "metrics": {...}}
     {"command": "run", "seed": 3, "perception": false}   -> failure injection (see list_scenarios)
     {"command": "run", "ball": false, "relocate": false, "grass": false}   -> the mowing alone
-    {"command": "run", "estop_range_m": 0.3}     -> brakes too late for the ball: fails on hazard
+    {"command": "run", "estop_range_m": 0.1}     -> brakes too late for the ball: fails on hazard
     {"command": "run", "regrow_s": 30}           -> the grass grows back within the run
     {"command": "run", "wait": false}            -> starts the run and returns at once; poll status for the result
     {"command": "status"}                        -> the last result, or {"running": true, "phase", "progress"}
@@ -248,6 +248,8 @@ class SimJamTest(Generic, EasyResource):
     lock: asyncio.Lock
     background: Optional[asyncio.Future] = None
     starting: bool = False
+    # a stop sent while a run is still resetting the scene (no mission yet): the run ends before the mission starts
+    stop_requested: bool = False
 
     @classmethod
     def new(cls, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]) -> Self:
@@ -292,7 +294,11 @@ class SimJamTest(Generic, EasyResource):
         # tray_clamp_mode "auto" hands them to kazam.trayclamp instead (closed whenever the tool is empty).
         pads = [dependencies.get(Gripper.get_resource_name(str(n))) for n in self.cfg.get("tray_clamps") or []]
         auto = str(self.cfg.get("tray_clamp_mode", "slots")).strip().lower() == "auto"
-        if auto or any(p is None for p in pads):             # slot order matters: a missing pad means no slots
+        missing = [str(n) for n, p in zip(self.cfg.get("tray_clamps") or [], pads) if p is None]
+        if missing and not auto:
+            LOGGER.warning("tray pad(s) %s not found: falling back to tray_clamp_mode 'auto' (the pads near the tool "
+                           "open on every grab, all of them close on every release)", ", ".join(missing))
+        if auto or missing:                                  # slot order matters: a missing pad means no slots
             pads_by_slot, pads = [], [p for p in pads if p is not None]
         else:
             pads_by_slot = pads
@@ -380,11 +386,13 @@ class SimJamTest(Generic, EasyResource):
                     LOGGER.exception("grass: could not queue every tile")
         return self.grass
 
-    async def grow(self, seconds: float) -> dict:
-        """Fast-forward the grass by `seconds` of growing time and move the tiles to match."""
+    async def grow(self, seconds: float, command: Optional[Mapping] = None) -> dict:
+        """Fast-forward the grass by `seconds` of growing time and move the tiles to match. It grows at the
+        configured regrow_s (or the command's), whatever the last run used."""
         field = self.grass
         if field is None:
             return {"grown": False, "summary": "no grass yet: send reset or run first (with grass on)"}
+        field.regrow_s = float(self._mission_cfg(command or {})["regrow_s"])
         forward = getattr(field, "fast_forward", None)
         if callable(forward):
             forward(seconds)
@@ -417,10 +425,16 @@ class SimJamTest(Generic, EasyResource):
             try:
                 seed = self._seed(command)
                 self._mission_cfg(command)                    # read the options before moving anything
-                if self.needs_reset or seed is not None or "debris" in command or "actors" in command:
+                if not self.stop_requested and (self.needs_reset or seed is not None or "debris" in command
+                                                or "actors" in command):
                     await self.reset(seed, command)
                 start = time.monotonic()
-                result = await self.run_task(command)
+                if self.stop_requested:                       # stopped while the scene was being reset
+                    result = {"passed": False, "summary": "FAIL: stopped by the operator before the mission started",
+                              "metrics": {"seed": (self.last_reset or {}).get("seed"),
+                                          "failed_criteria": ["stopped"]}}
+                else:
+                    result = await self.run_task(command)
             except asyncio.CancelledError:
                 # the module is shutting down or being reconfigured: stand still, then let the cancel through
                 try:
@@ -443,6 +457,7 @@ class SimJamTest(Generic, EasyResource):
             self.last_result = result
             self.needs_reset = True
             self.mission = None
+            self.stop_requested = False
             LOGGER.info("run: %s", result.get("summary"))
             return result
 
@@ -487,6 +502,7 @@ class SimJamTest(Generic, EasyResource):
             # The mission runs in its own task, so a client that gives up waiting does not cut it off half way
             # with the mower still driving: it carries on, and `status` has the result.
             self.starting = True
+            self.stop_requested = False
             self.background = task = asyncio.ensure_future(self._run_and_clear(command))
             if not as_bool(command.get("wait"), True):
                 return {"started": True, "summary": 'Run started. Send {"command": "status"} for progress and the result.'}
@@ -497,6 +513,9 @@ class SimJamTest(Generic, EasyResource):
             if self.mission is not None and self._running():
                 self.mission.abort("stopped by the operator")
                 return {"stopping": True}
+            if self._running():                              # still resetting the scene: no mission to abort yet
+                self.stop_requested = True
+                return {"stopping": True, "summary": "the run ends once the scene reset is done"}
             return {"stopping": False, "summary": "no run in progress"}
         if cmd == "grow":
             if self._running():
@@ -507,15 +526,16 @@ class SimJamTest(Generic, EasyResource):
                 raise ValueError(f"option 'seconds': {command.get('seconds')!r} is not a number")
             if not math.isfinite(seconds) or seconds < 0:
                 raise ValueError("option 'seconds' must be zero or more")
+            self._mission_cfg(command)
             async with self.lock:
-                return await self.grow(seconds)
+                return await self.grow(seconds, command)
         if cmd == "list_scenarios":
             return {"options": SCENARIOS,
                     "examples": [{"command": "run"}, {"command": "run", "perception": False},
                                  {"command": "run", "sensor_range_m": 1.0}, {"command": "run", "seed": 3},
                                  {"command": "run", "pickup": False},
                                  {"command": "run", "actors": False, "debris": False},
-                                 {"command": "run", "estop_range_m": 0.3},
+                                 {"command": "run", "estop_range_m": 0.1},
                                  {"command": "run", "ball": False, "relocate": False},
                                  {"command": "run", "regrow_s": 30},
                                  {"command": "run", "grass": False},

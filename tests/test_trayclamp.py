@@ -96,3 +96,46 @@ def test_a_whole_mission_runs_through_the_wrapper():
         return await Mission(sim, {}, scene).run()
     r = asyncio.run(go())
     assert r["passed"], r["summary"]
+
+
+class Locating(Arm):
+    """An arm that can say where its tool tip is (world metres) on a mower standing at (5, 2) facing +y."""
+
+    def __init__(self, tip=None):
+        super().__init__()
+        self.tip = tip
+
+    async def tool_xy(self):
+        return self.tip
+
+    async def read_pose(self):
+        return 5.0, 2.0, 1.5707963267948966, 0.0
+
+
+def test_a_grab_opens_only_the_pads_near_the_tool():
+    async def go():
+        slots = [(0.05, 0.0), (0.05, 0.24), (0.05, -0.24)]
+        # facing +y: base x is world +y, base y is world -x; the tip over slot 2 (base 0.05, 0.24)
+        arm = Locating(tip=(5.0 - 0.24, 2.0 + 0.05))
+        pads = [Pad(), Pad(), Pad()]
+        c = ClampedSim(arm, pads, settle_s=0.0, slots=slots)
+        await c.release()
+        assert c.pads_closed == [True, True, True]
+        assert await c.grab() is True
+        assert c.pads_closed == [True, False, True]           # only the pad under the tool lets go
+        await c.release()
+        arm.tip = (5.0 + 1.36, 2.0 + 0.9)                     # a grab off the lawn beside the mower (the ball)
+        assert await c.grab() is True
+        assert c.pads_closed == [True, True, True]            # the tray stays clamped
+        await c.release()
+        arm.tip = None                                        # the tip is unknown: every pad opens, as before
+        assert await c.grab() is True
+        assert c.pads_closed == [False, False, False]
+    asyncio.run(go())
+
+
+def test_the_slots_default_to_the_estate_tray():
+    from kazam import trayclamp as T
+    c = ClampedSim(Arm(), [Pad()])
+    if T._TRAY_SLOTS is not None:
+        assert c._slots == [(float(x), float(y)) for x, y in T._TRAY_SLOTS]

@@ -25,7 +25,7 @@
       "name": "kazam-estate-assets",
       "package": "6d6c7293-bc67-43e4-9c8b-31c76aac27d3/kazam-estate-assets",
       "type": "archive",
-      "version": "0.0.2"
+      "version": "0.0.3"
     }
   ],
   "components": [
@@ -40,6 +40,7 @@
         "camera_idle_sec": 2,
         "world_state_store": "world-state",
         "boot_timeout_sec": 900,
+        "isaac_default_environment": false,
         "dome_light": false,
         "lighting": {
           "lights": []
@@ -272,21 +273,21 @@
       "frame": {
         "parent": "world",
         "translation": {
-          "x": -7500,
-          "y": -20500,
-          "z": 12500
+          "x": 1000,
+          "y": -22000,
+          "z": 7500
         }
       },
       "attributes": {
         "world": "sim-world",
         "target": [
-          6.5,
-          3.0,
-          1.5
+          8.5,
+          0.0,
+          3.0
         ],
         "width": 1280,
         "height": 720,
-        "fov_deg": 72.0
+        "fov_deg": 70.0
       }
     },
     {
@@ -299,16 +300,16 @@
       "frame": {
         "parent": "mower-joints",
         "translation": {
-          "x": -5500,
-          "y": 0,
-          "z": 3200
+          "x": -4600,
+          "y": -1700,
+          "z": 3000
         },
         "orientation": {
           "type": "ov_degrees",
           "value": {
-            "x": 0.9337,
+            "x": 0.9363,
             "y": 0,
-            "z": -0.358,
+            "z": -0.3512,
             "th": -90
           }
         }
@@ -339,8 +340,8 @@
           6.0,
           2.6
         ],
-        "width": 1280,
-        "height": 720,
+        "width": 960,
+        "height": 540,
         "fov_deg": 75.0
       }
     },
@@ -409,42 +410,6 @@
         "cup_radius_m": 0.03,
         "reach_m": 0.13,
         "max_payload_kg": 5.0
-      }
-    },
-    {
-      "name": "trimmer-head",
-      "api": "rdk:component:gripper",
-      "model": "viam-labs:isaac-sim:gripper",
-      "depends_on": [
-        "trim-arm",
-        "trim-tool"
-      ],
-      "frame": {
-        "parent": "trim-arm",
-        "translation": {
-          "x": 130,
-          "y": 0,
-          "z": 210
-        }
-      },
-      "attributes": {
-        "world": "sim-world",
-        "arm": "trim-arm",
-        "asset": "suction",
-        "suction_backend": "weld",
-        "local_position": [
-          0.13,
-          0.0,
-          0.17
-        ],
-        "cup_height_m": 0.04,
-        "cup_radius_m": 0.11,
-        "local_orientation_rpy_deg": [
-          0,
-          0,
-          0
-        ],
-        "reach_m": 0.0
       }
     },
     {
@@ -540,7 +505,8 @@
           "tray-clamp-1",
           "tray-clamp-2",
           "tray-clamp-3"
-        ]
+        ],
+        "tool_usd": "${packages.archive.kazam-estate-assets}/tool_2in1.usda"
       }
     }
   ],

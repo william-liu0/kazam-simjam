@@ -7,10 +7,10 @@ with highlights, a dark nose, a pink tongue hanging out, four tapered legs
 with cream paws, a feathery tail and a red collar with a gold tag. About
 0.73 m from tail to nose and 0.50 m tall at the top of the head.
 
-Origin: on the ground (z = 0) at the centre of the dog's footprint. Root prim
-/dog is a KINEMATIC rigid body (the mission teleports it with set_prop_pose)
-with one Cube collider child (purpose guide) 0.75 x 0.28 x 0.50 centred at
-z = 0.25. The visual meshes carry no colliders.
+Origin: on the ground (z = 0) at the centre of the dog's footprint. Pure
+visual: no rigid body, no collider, no physics material. The mission
+teleports it with set_prop_pose every tick; the machine config gives it a box
+for the 3D view.
 
 Standard library plus numpy; writes plain USDA with private helpers (the
 shared usdlib was not available when this generator was written).
@@ -30,10 +30,6 @@ NAME = "dog"
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 DEFAULT_OUT = REPO / "build" / "estate-assets"
-
-COLLIDER_SIZE = (0.75, 0.28, 0.50)
-COLLIDER_CENTER_Z = 0.25
-MASS_KG = 25.0
 
 # ---------------------------------------------------------------- materials
 # name: (sRGB diffuse, roughness, metallic)
@@ -480,17 +476,13 @@ def write_usda(path: Path, parts: list[Part]) -> None:
         "    metersPerUnit = 1",
         '    upAxis = "Z"',
         '    doc = "Kazam estate: friendly cartoon golden retriever (gen_dog.py). '
-        'Kinematic rigid body; faces +x; origin on the ground under the dog."',
+        'Visual only (no physics); faces +x; origin on the ground under the dog."',
         ")",
         "",
         f'def Xform "{root}" (',
         '    kind = "component"',
-        '    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]',
         ")",
         "{",
-        "    bool physics:kinematicEnabled = true",
-        f"    float physics:mass = {_f(MASS_KG)}",
-        "",
         '    def Scope "Looks"',
         "    {",
     ]
@@ -542,20 +534,7 @@ def write_usda(path: Path, parts: list[Part]) -> None:
             "        }",
             "",
         ]
-    sx, sy, sz = COLLIDER_SIZE
     lines += [
-        "    }",
-        "",
-        '    def Cube "Collider" (',
-        '        prepend apiSchemas = ["PhysicsCollisionAPI"]',
-        "    )",
-        "    {",
-        f"        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]",
-        '        uniform token purpose = "guide"',
-        "        double size = 1",
-        f"        double3 xformOp:translate = (0, 0, {_f(COLLIDER_CENTER_Z)})",
-        f"        float3 xformOp:scale = ({_f(sx)}, {_f(sy)}, {_f(sz)})",
-        '        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]',
         "    }",
         "}",
         "",
@@ -580,12 +559,7 @@ def build(out_dir: Path) -> dict:
         "bbox": {fname: [[round(float(v), 4) for v in lo], [round(float(v), 4) for v in hi]]},
         "triangles": {fname: tris},
         "root_prim": f"/{NAME}",
-        "physics": {
-            "rigid_body": "kinematic",
-            "collider": {"type": "Cube", "purpose": "guide", "size": list(COLLIDER_SIZE),
-                         "center": [0.0, 0.0, COLLIDER_CENTER_Z]},
-            "mass_kg": MASS_KG,
-        },
+        "physics": "none (pure visual; the machine config supplies a box for the 3D view)",
         "origin": "ground, centre of footprint, faces +x",
     }
 

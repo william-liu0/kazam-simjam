@@ -155,9 +155,45 @@ async def flush_grass(sim, field, chunk: int = 16, limit: int = 100000, park: bo
         else:
             err = await send_grass(sim, moves)
         if err:
+            resync_grass(field)                  # part of the batch never went out: put every tile back next reset
             return {"sent": sent, "error": err}
         sent += len(moves)
     return {"sent": sent}
+
+
+def resync_grass(field) -> None:
+    """The field marks a tile move as sent before it is sent. After a batch that failed or was cancelled it may
+    believe a tile stands where it does not, so have it queue every tile again (the next reset moves them all)."""
+    resend = getattr(field, "resend_all", None)
+    if callable(resend):
+        try:
+            resend()
+        except Exception:
+            pass
+
+
+RETRY_WINDOW_S = 60.0          # after an Isaac restart the first calls time out while shaders compile
+RETRY_PAUSE_S = 3.0
+
+
+def timeout_like(e: BaseException) -> bool:
+    """A call that ran out of time (the simulator is busy), as opposed to one that was refused."""
+    if isinstance(e, (TimeoutError, asyncio.TimeoutError)):
+        return True
+    text = f"{type(e).__name__} {e}".lower()
+    return any(s in text for s in ("deadline", "timed out", "timeout"))
+
+
+async def patient(sim, deadline: float, fn, *args):
+    """await fn(*args), trying again every RETRY_PAUSE_S on a timeout-like error until the wall-clock deadline
+    (sim.now()); any other error, or one after the deadline, raises at once."""
+    while True:
+        try:
+            return await fn(*args)
+        except Exception as e:
+            if not timeout_like(e) or sim.now() + RETRY_PAUSE_S > deadline:
+                raise
+        await sim.sleep(RETRY_PAUSE_S)
 
 
 DEFAULTS = {
@@ -183,8 +219,9 @@ DEFAULTS = {
     "blade_radius_m": 2.0,
     "min_coverage": 0.90,
     "min_edge_trim": 0.90,
-    # A full run in the fake world takes about 235 s (mowing, the ball, the trip to the woods); this is 25 % more.
-    "time_limit_s": 300.0,
+    # A full run (mowing, the ball, the trip to the woods) takes 240 s in the fake world at its own tick, and up
+    # to 268 s at the 0.3 to 0.4 s tick the live simulator allows (one call per rendered frame). 25 % over that.
+    "time_limit_s": 340.0,
     "settle_s": 1.0,
     # UR20 joint angles in degrees, verified on the live machine. In the trim / pick pose the tool tip is at
     # TRIM_TOOL beside the body, 0.12 m above the ground; hover is the same spot 0.45 m up; drop is over the roof.
@@ -229,7 +266,7 @@ SCENARIOS = {
     "vehicle_mass_kg": "e.g. 150: a body too light to carry the arm. Proves the test fails on stability.",
     "min_coverage": "Coverage threshold (default 0.90). 0.99 makes a normal run fail on coverage.",
     "min_edge_trim": "Edge-trim threshold (default 0.90).",
-    "time_limit_s": "Time limit (default 300). A small value proves the run fails on time.",
+    "time_limit_s": "Time limit (default 340). A small value proves the run fails on time.",
     "mow_mps": "Mowing speed (default 1.2 m/s).",
     "stop_radius_m": "Stop when a living thing is this close to the body (default 2.4).",
     "resume_radius_m": "Resume when all are beyond this (default 3.0).",
@@ -237,14 +274,19 @@ SCENARIOS = {
     "regrow_s": "Seconds for cut grass to grow back to full height (default %g). 30 shows it growing back "
                 "during the run." % DEFAULTS["regrow_s"],
     "ball": "false: no soccer ball rolls in front of the mower on stripe 1 (no emergency stop).",
-    "estop_range_m": "An object this far ahead of the bumper triggers the emergency stop (default 4.0). 0.3 is "
+    "estop_range_m": "An object this far ahead of the bumper triggers the emergency stop (default 4.0). 0.1 is "
                      "too late to stop: proves the test fails on hazard.",
     "relocate": "false: collected sticks and stones stay on the roof tray instead of being unloaded at the woods.",
 }
 
 MOVE_THRESHOLD_MPS = 0.15
 OBJECT_TOUCH_M = 0.05          # the body closer than this to a loose object while moving counts as hitting it
+# The suction tool takes hold of a prop whose top is between 2 mm above and 0.13 m below its tip (the simulator's
+# weld test). Stopping the tip this far above the top sits in the middle of that window, so a few centimetres
+# of error in either direction still grab, and the cup never presses on the thing (which would shove a ball away).
+GRIP_GAP_M = 0.06
 MAX_CLEAR_ATTEMPTS = 3         # how often the arm will move the same object out of the way
+STALL_S = 60.0                 # wall-clock seconds without the simulated clock moving on that end a run
 FENCE_MAX_Y = LAWN["position"][1] + LAWN["scale"][1] / 2 + 0.3
 FENCE_X = (-3.3, 16.8)
 
@@ -279,12 +321,13 @@ async def reset_scene(sim, seed: int, cfg: Optional[dict] = None, grass=None) ->
     raise the grass. `grass` is the GrassField that knows which tiles are down (the service keeps one across
     runs); without one a new field is made, which takes every tile to be at full height already."""
     cfg = {**DEFAULTS, **(cfg or {})}
+    deadline = sim.now() + RETRY_WINDOW_S
     await sim.stop()
-    await sim.world_reset()
+    await patient(sim, deadline, sim.world_reset)
     await sim.sleep(float(cfg["settle_s"]))
     debris = place_debris(seed, bool(cfg["debris"]))
     for d in debris:
-        await sim.set_prop(d["name"], [d["x"], d["y"], d["z"]], G.yaw_quat(d["yaw"]))
+        await patient(sim, deadline, sim.set_prop, d["name"], [d["x"], d["y"], d["z"]], G.yaw_quat(d["yaw"]))
     field = grass
     if field is None and cfg["grass"]:
         field = make_grass(cfg)
@@ -305,11 +348,13 @@ async def reset_scene(sim, seed: int, cfg: Optional[dict] = None, grass=None) ->
         plan = waits.get(a["name"])
         x, y = plan.wait if plan else a["park"]
         yaw = plan.nominal(0.0)[2] if plan else 0.0
-        await sim.set_prop(a["name"], [x, y, prop_rest_z(a["name"], a["size"])], G.yaw_quat(yaw))
+        await patient(sim, deadline, sim.set_prop, a["name"], [x, y, prop_rest_z(a["name"], a["size"])],
+                      G.yaw_quat(yaw))
     ball = make_ball(seed, cfg)
     if ball is not None:           # the ball waits off the lawn; a scene without one simply has no ball hazard
         try:
-            await sim.set_prop(ball.name, [ball.park[0], ball.park[1], ball.radius], G.yaw_quat(0.0))
+            await patient(sim, deadline, sim.set_prop, ball.name, [ball.park[0], ball.park[1], ball.radius],
+                          G.yaw_quat(0.0))
             info["ball"] = True
         except Exception:
             info["ball"] = False
@@ -443,12 +488,17 @@ class Mission:
             except Exception:
                 self.tray = None
         self.clamped: Dict[str, int] = {}
+        self._loose_on_tray: Dict[str, tuple] = {}
         self.relocated: List[str] = []
         self.misplaced: List[str] = []
         self.on_tray: List[str] = []
+        self._parked = False             # the arm rests raised over the roof instead of folded (a loaded tray)
         self._unloaded: List[str] = []
         self._woods_planned = False
         self.ball_final: Optional[list] = None
+        self._wall0: Optional[float] = None
+        self._wall_s: Optional[float] = None   # wall-clock length of the run loop
+        self._sim_clock = False                # the simulator reports its own clock (sim_time_s)
 
     # ---- status ----
 
@@ -554,6 +604,7 @@ class Mission:
         if self.grass_error is None:
             self.grass_error = why
             self._log(f"grass visuals off: {why}")
+            resync_grass(self.grass)             # what was marked sent may not have gone out
 
     def _guard_grass(self, fn, *args) -> None:
         if self.grass_error is not None:
@@ -604,6 +655,7 @@ class Mission:
                 await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
             except BaseException:
                 task.cancel()
+                resync_grass(self.grass)         # the batch in flight was given up part way
             if task.done():
                 self._reap_grass()
             self._grass_task = None
@@ -614,7 +666,7 @@ class Mission:
                 tail, self._grass_tail = self._grass_tail, None
                 self.grass.cut_rect(tail, DECK_X, DECK_HALF_W, self.t)
             self.grass.grow(self.t)
-            sent = await flush_grass(self.sim, self.grass, 16, 96)
+            sent = await flush_grass(self.sim, self.grass, 16, 32)
             if sent.get("error"):
                 self._grass_off(sent["error"])
         except Exception as e:
@@ -723,6 +775,12 @@ class Mission:
             return
         if pose_name != "trim":
             self.trim_ready = False
+        if pose_name == "stow" and self._tray_loaded():      # never fold onto a loaded tray: rest raised
+            for q in self._stow_path(False):
+                await self.sim.move_arm(q)
+            self.arm_used = True
+            return
+        await self._leave_rest()
         await self.sim.move_arm([float(j) for j in joints])
         self.arm_used = True
         if pose_name == "trim":
@@ -768,19 +826,28 @@ class Mission:
                 return i
         return None
 
-    async def _clamp(self, name: str, slot) -> None:
-        """Have the slot's vacuum pad hold the piece, so it does not creep off the roof as the mower drives."""
+    async def _clamp(self, name: str, slot, quiet: bool = False) -> None:
+        """Have the slot's vacuum pad hold the piece, so it does not creep off the roof as the mower drives.
+        A pad that did not take hold is tried again whenever the arm has finished its next job."""
         i = self._pad(slot)
         if i is None:
             return
         try:
             if await self.sim.clamp(i):
                 self.clamped[name] = i
+                self._loose_on_tray.pop(name, None)
                 self._log(f"tray pad {i + 1} holds {name}")
-            else:
+                return
+            if not quiet:
                 self._log(f"tray pad {i + 1} did not take hold of {name}")
         except Exception as e:
-            self._log(f"tray pad {i + 1}: {type(e).__name__}: {e}")
+            if not quiet:
+                self._log(f"tray pad {i + 1}: {type(e).__name__}: {e}")
+        self._loose_on_tray[name] = slot
+
+    async def _retry_pads(self) -> None:
+        for name, slot in list(self._loose_on_tray.items()):
+            await self._clamp(name, slot, quiet=True)
 
     async def _unclamp(self, name: str) -> None:
         i = self.clamped.pop(name, None)
@@ -791,12 +858,27 @@ class Mission:
         except Exception as e:
             self._log(f"tray pad {i + 1} would not let go of {name}: {type(e).__name__}: {e}")
 
+    def _pick_joints(self, d: dict) -> List[float]:
+        """The pose that takes a piece off the ground: the verified trim / pick pose (tip 0.12 m up), or higher
+        for a piece so tall that the tip would be less than GRIP_GAP_M above its top."""
+        trim = [float(j) for j in self.cfg["trim_joints_deg"]]
+        top = (_estate_entry("OBJECT", d["name"]) or {}).get("top_z")
+        if AP is None or top is None:
+            return trim
+        try:
+            z = float(top) + GRIP_GAP_M
+            if z > AP.tip_from_joints(trim)[2] + 0.005:
+                return [float(j) for j in AP.side_pick(z, TRIM_TOOL[1], TRIM_TOOL[0])]
+        except Exception:
+            pass
+        return trim
+
     def _held_height(self, d: dict) -> float:
         """How far a held piece hangs below the tool tip: it was lying on the ground when the tool took it, so
         as far as the tip was above the ground then (the pick pose)."""
         if AP is not None:
             try:
-                return max(0.05, float(AP.tip_from_joints([float(j) for j in self.cfg["trim_joints_deg"]])[2]))
+                return max(0.05, float(AP.tip_from_joints(self._pick_joints(d))[2]))
             except Exception:
                 pass
         return 0.12
@@ -812,15 +894,39 @@ class Mission:
                 self._log(f"no lifted path to the tray ({type(e).__name__}: {e}); using the drop pose")
         return [[float(j) for j in self.cfg["drop_joints_deg"]]]
 
+    def _tray_loaded(self) -> bool:
+        """A collected piece lies on the roof tray (or has a slot there)."""
+        return bool(self.clamped or self._loose_on_tray or (self.tray is not None and self.tray.items()))
+
     def _stow_path(self, over_roof: bool, slot=None) -> List[List[float]]:
-        """Back to the stow pose; from a low pose over the roof, straight up first."""
+        """Back to where the arm rests; from a low pose over the roof, straight up first.
+
+        With nothing on the tray the arm folds flat (the stow pose). Folding sweeps the wrist a hand's width over
+        the tray, and against a piece that a roof pad holds the arm jams: on the live machine it timed out after
+        30 s and knocked the stick off. So while the tray is loaded the arm rests raised instead, tool down, 0.3 m
+        above the roof, and every move to or from there stays at that height."""
         stow = [float(j) for j in self.cfg["stow_joints_deg"]]
+        if AP is not None and self._tray_loaded():
+            try:
+                park = [float(j) for j in AP.roof_transit()]
+                first = AP.roof_transit(slot or (TRAY[0], TRAY[1])) if over_roof else AP.side_transit()
+                self._parked = True
+                return [[float(j) for j in first], park]
+            except Exception:
+                pass
+        self._parked = False
         if over_roof and AP is not None:
             try:
                 return [AP.roof_transit(slot or (TRAY[0], TRAY[1])), stow]
             except Exception:
                 pass
         return [stow]
+
+    async def _leave_rest(self) -> None:
+        """From the raised rest pose, out beside the body at the same height before anything comes down."""
+        if self._parked and AP is not None:
+            self._parked = False
+            await self.sim.move_arm([float(j) for j in AP.side_transit()])
 
     async def _let_go(self, d: dict) -> None:
         """Something went wrong while the tool held a piece: release it before anything else, so it does not stay
@@ -853,10 +959,11 @@ class Mission:
             radial = abs(TRIM_TOOL[1] - ARM_MOUNT[1])
             pan = float(c["pan_sign"]) * math.degrees(math.asin(G.clamp((lx - TRIM_TOOL[0]) / radial, -0.35, 0.35)))
             hover = [float(j) for j in c["hover_joints_deg"]]
-            pick = [float(j) for j in c["trim_joints_deg"]]
+            pick = self._pick_joints(d)
             hover[0] += pan
             pick[0] += pan
             self.trim_ready = False
+            await self._leave_rest()
             await self.sim.move_arm(hover)
             await self.sim.move_arm(pick)
             holding = bool(await self.sim.grab())
@@ -873,6 +980,7 @@ class Mission:
                 if not ok:                                   # it fell: avoid it and grade it where it lies now
                     d["x"], d["y"], d["half_len"], d["rad"] = px, py, 0.0, d["r"]
                 else:
+                    await self._retry_pads()
                     await self._clamp(name, slot)
         finally:
             self.arm_used = True
@@ -941,6 +1049,15 @@ class Mission:
                 return
             hz["state"] = "rolling"
             self._log(f"{b.name} rolls onto the lawn toward ({b.rest_xy[0]:.1f}, {b.rest_xy[1]:.1f})")
+        if hz["state"] == "placed" and seg.get("tool") == "deck" and self.t - hz.get("looked", -1e9) >= 5.0:
+            hz["looked"] = self.t                            # set aside, but loose: has it rolled since?
+            try:
+                px, py, _pz = await self.sim.get_prop(b.name)
+                if math.hypot(px - hz["xy"][0], py - hz["xy"][1]) > 0.05:
+                    self._log(f"{b.name} has moved to ({px:.2f}, {py:.2f})")
+                    hz["xy"] = (px, py)
+            except Exception:
+                pass
         if hz["state"] != "rolling":
             return
         x, y, quat, moving = b.position(self.t)
@@ -1066,6 +1183,7 @@ class Mission:
             e["clear_since"] = self.t
         if self.t - e["clear_since"] >= 1.0:
             self._log(f"{name} came to rest clear of the path: carrying on")
+            hz["cleared"] = True                             # nothing left to deal with: the living things go on
             self.estop = None
             return False
         return True
@@ -1110,6 +1228,8 @@ class Mission:
             elif not (plan.get("swept_clear", True) and plan.get("spin_clear", True)):
                 why = "the body would touch it on the way there (%.2f m)" % float(plan.get("min_clear_m", 0.0))
                 tight = True
+            elif float(plan.get("min_clear_m", 1.0)) < 2 * OBJECT_TOUCH_M and not e.get("backed"):
+                why, tight = "too little room to turn beside it", True     # possible, but only just: back off first
         if why and tight and not e.get("backed") and gap > OBJECT_TOUCH_M:
             # too close to swing the arm side round: back straight off to about 1.6 m, then plan again
             e["backed"] = True
@@ -1161,29 +1281,61 @@ class Mission:
             self._log(f"could not find {hz['name']} after letting go: {type(ex).__name__}: {ex}")
         hz["state"] = "placed"
 
+    async def _release_on_cancel(self, hz: dict) -> None:
+        """The task is being cancelled with the object on the tool: let go at once (no waiting, no looking)."""
+        try:
+            await self.sim.release()
+            self._log(f"let go of {hz['name']}")
+        except Exception as ex:
+            self._log(f"could not release {hz['name']}: {type(ex).__name__}: {ex}")
+        hz["state"] = "placed"
+
     async def _clear_pick(self, hz: dict) -> None:
-        """Take the object lying beside the mower: hover over it, come down to 3 cm above its top, grab, lift."""
+        """Take the object lying beside the mower: hover over it, come down to just above its top, grab, lift.
+        If the tool does not take hold, look where the object is now and try again from a little higher, then
+        from a little lower (the tool takes what is between 2 mm above and 0.13 m below its tip)."""
         name = hz["name"]
         holding = False
         try:
             x, y, yaw, _ = await self.sim.read_pose()
-            ox, oy = hz["xy"]
-            try:                                             # where it really lies now (it may have rolled on)
-                ox, oy, _oz = await self.sim.get_prop(name)
-                hz["xy"] = (ox, oy)
-            except Exception:
-                pass
-            lx, ly = G.to_local((x, y, yaw), ox, oy)
-            path = AP.ground_pick_path(hz["top"], lateral=ly, forward=lx)
+            pose = (x, y, yaw)
+
+            async def locate():
+                ox, oy = hz["xy"]
+                try:                                         # where it really lies now (it may have rolled on)
+                    ox, oy, _oz = await self.sim.get_prop(name)
+                    hz["xy"] = (ox, oy)
+                except Exception:
+                    pass
+                return G.to_local(pose, ox, oy)
+
+            lx, ly = await locate()
+            top = hz["top"]
+            hover_z = max(AP.HOVER_HEIGHT, top + 0.11 + AP.HOVER_ABOVE_TOP)
             self.trim_ready = False
-            await self._arm_path(path[:2])
-            holding = bool(await self.sim.grab())
-            if holding:
-                hz["state"] = "held"
-            await self._arm_path(path[2:])
+            await self._leave_rest()
+            await self._arm_path([AP.side_pick(hover_z, ly, lx)])
+            tries = (GRIP_GAP_M, 0.11, 0.02)
+            for k, gap in enumerate(tries):
+                if k:
+                    nx, ny = await locate()
+                    if math.hypot(nx - lx, ny - ly) > 0.02:  # the cup nudged it: line up over it again
+                        lx, ly = nx, ny
+                        await self._arm_path([AP.side_pick(hover_z, ly, lx)])
+                await self._arm_path([AP.side_pick(top + gap, ly, lx)])
+                holding = bool(await self.sim.grab())
+                if holding:
+                    hz["state"], hz["grip"] = "held", gap
+                    break
+            await self._arm_path([AP.side_pick(hover_z, ly, lx)])
             if not holding:
-                raise RuntimeError("the tool did not take hold of it")
-            self._log(f"lifted {name} ({lx:.2f} m ahead of the axle, {-ly:.2f} m to the right)")
+                raise RuntimeError(f"the tool did not take hold of it in {len(tries)} tries")
+            self._log(f"lifted {name} ({lx:.2f} m ahead of the axle, {-ly:.2f} m to the right"
+                      + (f", on try {k + 1})" if k else ")"))
+        except asyncio.CancelledError:                       # stop or time limit: never leave it welded to the tool
+            if holding or hz["state"] == "held":
+                await self._release_on_cancel(hz)
+            raise
         except Exception as ex:
             if holding:
                 await self._drop_object(hz)
@@ -1209,13 +1361,18 @@ class Mission:
         -x that is the side already mowed. Then check it is clear of everything still to be mowed."""
         name = hz["name"]
         try:
-            release = hz["top"] + AP.GRASP_GAP + 0.02
+            release = hz["top"] + float(hz.get("grip", GRIP_GAP_M)) + 0.02      # its bottom 2 cm above the grass
             forward = TRIM_TOOL[0]
             lateral = max(-abs(float(self.cfg["aside_lateral_m"])), AP.side_lateral_limit(release, forward, margin=0.06))
             path = AP.ground_place_path(release, lateral=lateral, forward=forward, via_transit=False)
             await self._arm_path(path[:2])
             await self._drop_object(hz)
             await self._arm_path(path[2:])
+            await self._retry_pads()
+        except asyncio.CancelledError:
+            if hz["state"] == "held":
+                await self._release_on_cancel(hz)
+            raise
         except Exception as ex:
             if hz["state"] == "held":
                 await self._drop_object(hz)
@@ -1275,12 +1432,15 @@ class Mission:
                 if pz >= 0.8 and AP.in_footprint(lx, ly):
                     slot = (lx, ly)
                     if usd.get("top_z") is not None and usd.get("rest_z") is not None:
-                        # its top above the roof plane, from where its origin really is
-                        thick[name] = G.clamp(pz + float(usd["top_z"]) - float(usd["rest_z"]) - TRAY[2], 0.0, 0.3)
+                        # its top above the roof plane, from where its origin really is; relocate stops the tip
+                        # 3 cm above that, so the rest of GRIP_GAP_M is added here
+                        top = pz + float(usd["top_z"]) - float(usd["rest_z"]) - TRAY[2]
+                        thick[name] = G.clamp(top + GRIP_GAP_M - 0.03, 0.0, 0.3)
             except Exception:
                 pass
             slots[name] = slot or (TRAY[0], TRAY[1])
         at_side = False
+        self._parked = False                                 # from the raised rest pose every regrab path is clear
         try:
             steps = R.unload_plan(slots, thick or None, pose)
             for st in steps:
@@ -1289,6 +1449,7 @@ class Mission:
                 try:
                     await self._arm_path(st["regrab"][:2])
                     at_side = False
+                    self._loose_on_tray.pop(name, None)
                     await self._unclamp(name)                # the pad lets go before the tool takes hold
                     holding = bool(await self.sim.grab())
                     await self._arm_path(st["regrab"][2:])
@@ -1311,6 +1472,10 @@ class Mission:
                     else:
                         self.misplaced.append(name)
                         self._log(f"{name} ended up at ({px:.2f}, {py:.2f}, {pz:.2f}), which is not in the woods")
+                except Exception as e:                       # one failed move: let go (below), go on with the next
+                    err = f"{type(e).__name__}: {e}"
+                    self._log(f"arm error while unloading {name}: {err}")
+                    self.arm_error = self.arm_error or err
                 finally:
                     if holding:                              # a move failed with the piece on the tool: let go first
                         try:
@@ -1322,7 +1487,10 @@ class Mission:
             self.trim_ready = False
             stow = [float(j) for j in self.cfg["stow_joints_deg"]]
             try:
-                await self._arm_path(([AP.side_transit()] if at_side else []) + [AP.roof_transit(), stow])
+                if self._tray_loaded():                      # something stayed on the roof: do not fold onto it
+                    await self._arm_path(self._stow_path(not at_side))
+                else:
+                    await self._arm_path(([AP.side_transit()] if at_side else []) + [AP.roof_transit(), stow])
             except Exception as e:
                 self._log(f"could not stow the arm after unloading: {type(e).__name__}: {e}")
 
@@ -1429,16 +1597,24 @@ class Mission:
         x, y, yaw, st = await self.sim.read_pose()
         wall0 = self.sim.now()
         sim0 = st
+        self._wall0, self._sim_clock = wall0, sim0 is not None
         self.pose = (x, y, yaw)
         last_pose, last_t = self.pose, 0.0
         deck_prev = trim_prev = False
         timed_out = False
         next_wall = wall0
+        last_st, advanced_at = st, wall0     # the simulated clock, and when (wall clock) it last moved on
         try:
             while self.seg_i < len(self.plan):
                 seg = self.plan[self.seg_i]
                 x, y, yaw, st = await self.sim.read_pose()
                 self.t = (st - sim0) if (st is not None and sim0 is not None) else (self.sim.now() - wall0)
+                # The time limit counts simulated seconds, so a simulator whose clock stops would never reach it.
+                # Slow is fine (no limit on the wall-clock duration); a clock that stands still for a minute is not.
+                if st is not None and st != last_st:
+                    last_st, advanced_at = st, self.sim.now()
+                elif st is not None and self.sim.now() - advanced_at >= STALL_S and not self.aborted:
+                    self.abort("the simulator stopped advancing")
                 pose = (x, y, yaw)
                 dt = max(self.t - last_t, 1e-6)
                 self.speed = math.hypot(x - last_pose[0], y - last_pose[1]) / dt
@@ -1558,8 +1734,12 @@ class Mission:
                     await task
                 except BaseException:
                     pass
+            if self.hz is not None and self.hz["state"] == "held":     # ended between the pick and the place
+                await self._release_on_cancel(self.hz)
             if sys.exc_info()[0] is not None and self._grass_task is not None:   # going down: drop the batch
                 self._grass_task.cancel()
+                resync_grass(self.grass)
+            self._wall_s = self.sim.now() - wall0
         await self._finish_grass()
         await self._tray_ledger()
         await self._find_ball()
@@ -1626,6 +1806,11 @@ class Mission:
         }
         if self.arm_error:
             metrics["arm_error"] = self.arm_error
+        # simulated seconds per wall-clock second (the live simulator ran at 0.25 with five camera streams open)
+        metrics["real_time_factor"] = (round(self.t / self._wall_s, 2)
+                                       if self._sim_clock and self._wall_s and self._wall_s > 0 else None)
+        # where the arm rested at the end: folded flat, or raised over the roof because the tray is loaded
+        metrics["arm_rest"] = ("raised" if self._parked else "folded") if getattr(self.sim, "has_arm", False) else None
         g = self._grass_stats()
         metrics["grass"] = bool(self.grass is not None and self.grass_error is None)
         metrics["grass_tiles_total"] = int(g.get("tiles_total", 0))

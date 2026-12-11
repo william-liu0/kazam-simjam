@@ -58,7 +58,7 @@ def test_default_seed_passes():
     m = r["metrics"]
     assert m["stops_for_living"] >= 1
     assert m["debris_mowed_over"] == 0
-    assert m["sim_duration_s"] < 300 * 0.85            # the default time limit leaves a good margin
+    assert m["sim_duration_s"] < 340 / 1.25            # the default time limit is at least 25 % more
     assert m["trimmer_head"]["source"] == "measured"
 
 

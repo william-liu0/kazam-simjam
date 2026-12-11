@@ -166,7 +166,8 @@ def test_place_joints(t):
     assert len(path) == 4                          # [transit, hover, release, hover]
     hover, release = AP.tip_from_joints(path[1]), AP.tip_from_joints(path[2])
     assert hover[2] == pytest.approx(max(0.45, t + 0.06 + 0.15), abs=1e-4)
-    assert release[2] - R.GRASP_GAP - t == pytest.approx(0.03, abs=1e-4)   # item bottom ~3 cm up
+    assert release[2] - R.GRASP_GAP - t == pytest.approx(R.PLACE_BOTTOM_GAP, abs=1e-4)   # item bottom above the ground
+    assert 0.08 <= R.PLACE_BOTTOM_GAP <= 0.15      # high enough that a crooked stick cannot touch down first
     assert (release[0], release[1]) == pytest.approx(R.TOOL_XY, abs=1e-4)
     assert path[1] == path[3]
     _check_path(path)

@@ -14,7 +14,7 @@ from . import scene as S
 
 # ---- the asset package ----
 ASSET_PACKAGE = "kazam-estate-assets"
-ASSET_VERSION = "0.0.2"
+ASSET_VERSION = "0.0.3"
 
 
 def asset_path(filename: str) -> str:
@@ -29,7 +29,8 @@ def asset_path(filename: str) -> str:
 # as wide as the stripe's swath, drawn from four generated tiles. The strip along the sidewalk that only the
 # trimmer reaches is laid in single tiles, 0.4 m long.
 GRASS_TALL_M = 0.16                     # the tallest blade
-GRASS_HIDE_Z = -0.20                    # origin z of a freshly cut prop: every blade is below the ground
+GRASS_HIDE_Z = -0.15                    # origin z of a freshly cut prop: the tallest blade tip is level with the
+                                        # short turf, so regrowth shows soon after the cut
 GRASS_TILE = (0.40, 0.97)               # one generated tile: length along x, width along y
 GRASS_EDGE_TILE = (0.40, 0.36)
 GRASS_BLOCK = (0.80, 1.94)              # 2 x 2 tiles
@@ -120,7 +121,7 @@ FENCE = {"polyline": [(26.5, -14.5), (-16.0, -14.5), (-16.0, 37.5)], "closed": F
 # ---- cameras (the config builder reads these) ----
 CAMERAS = {
     # high over the street corner: the work lawn in front, the fountain and the mansion behind it
-    "overview": {"position": [-7.5, -20.5, 12.5], "target": [6.5, 3.0, 1.5], "fov_deg": 72.0},
+    "overview": {"position": [1.0, -22.0, 7.5], "target": [8.5, 0.0, 3.0], "fov_deg": 70.0},
     # low by the sidewalk, looking across the grass toward the house
     "hero": {"position": [-2.6, -9.6, 1.35], "target": [7.0, 6.0, 2.6], "fov_deg": 75.0},
 }

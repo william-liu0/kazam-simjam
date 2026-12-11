@@ -64,7 +64,8 @@ def test_fallback_grid_shape():
         assert len({t["row"] for t in tiles if t["swath"] == k}) == 2
     assert edge[0]["y"] == pytest.approx(-6.81)
     assert grass.grass_z(1.0) == pytest.approx(0.0)
-    assert grass.grass_z(0.0) == pytest.approx(-0.20)
+    assert grass.grass_z(0.0) == pytest.approx(grass._hide_z())
+    assert -0.25 <= grass.grass_z(0.0) <= -0.10       # deep enough to hide every blade, shallow enough to show regrowth soon
 
 
 def test_default_field_builds():
@@ -186,7 +187,7 @@ def test_regrowth_reaches_full_height_in_steps(tiles):
     assert len(moves) == len(by_swath(tiles, 0))
     assert all(m[1][2] == pytest.approx(grass.grass_z(0.5)) for m in moves)
     # small steps: nothing queued for a change under MOVE_EPS_Z
-    f.grow(REGROW / 2 + 0.5 * REGROW * grass.MOVE_EPS_Z / 0.20)
+    f.grow(REGROW / 2 + 0.5 * REGROW * grass.MOVE_EPS_Z / abs(grass.grass_z(0.0)))
     assert f.pending(1000) == []
     n_moves = 0
     t = REGROW / 2
@@ -200,7 +201,7 @@ def test_regrowth_reaches_full_height_in_steps(tiles):
     assert all(h == 1.0 for h in f.heights().values())
     assert f.stats()["mean_height"] == 1.0 and f.stats()["min_height"] == 1.0
     # the last 10 cm come back in steps of MOVE_EPS_Z, per tile (plus the final move to full height)
-    steps = 0.10 / grass.MOVE_EPS_Z
+    steps = abs(grass.grass_z(0.0)) / 2 / grass.MOVE_EPS_Z
     assert int(steps) * len(by_swath(tiles, 0)) <= n_moves <= (int(steps) + 2) * len(by_swath(tiles, 0))
     assert f.pending(1000) == [] and f.stats()["pending"] == 0
     assert all(f.by_name[n].sent_z == pytest.approx(grass.grass_z(1.0)) for n in by_swath(tiles, 0))

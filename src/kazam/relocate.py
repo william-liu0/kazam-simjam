@@ -47,7 +47,9 @@ SAFE_ABOVE_ROOF = 0.30                  # tip height above the roof for every ap
 BEACON_CLEARANCE = 0.25                 # the beacon tops out 0.25 m above the roof: a held item's bottom clears it
 GRASP_GAP = 0.03                        # a held item's top hangs this far below the tip
 PLACE_HOVER = 0.45                      # tip height above the ground before / after a place
-PLACE_BOTTOM_GAP = 0.03                 # a placed item's bottom is released this far above the ground
+PLACE_BOTTOM_GAP = 0.10                 # a placed item's bottom is released this far above the ground. A long
+                                        # piece hangs a little crooked from the tool: with 3 cm one end of the stick
+                                        # touched down first and the arm strained against it for 30 s (live machine)
 DEFAULT_THICKNESS = 0.05
 
 FALLBACK_TRAY_SLOTS: List[XY] = [(0.05, 0.0), (0.05, 0.24), (0.05, -0.24)]

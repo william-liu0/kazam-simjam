@@ -4,10 +4,12 @@ kid_a.usda: 1.10 m, red T-shirt, blue shorts, messy brown hair.
 kid_b.usda: 1.25 m, blue jersey with a white "10", dark trousers, blond hair
 under a red baseball cap.
 
-Both are posed mid-stride (left leg and right arm forward) so they read as
+Both are posed mid-stride (left leg and right arm forward, elbows bent about
+90 degrees: front hand at chest height, back hand by the hip) so they read as
 jogging while the mission slides them along. Origin between the feet on the
-ground, facing +x, Z up, metres. The root prim is a KINEMATIC rigid body with
-one guide-purpose Cube collider (0.30 x 0.38 x height, centred at half height).
+ground, facing +x, Z up, metres. Pure visuals: no rigid body, no collider, no
+physics material (the mission teleports them every tick; the machine config
+gives each a box for the 3D view).
 
 Self-contained (standard library + numpy); deterministic.
 """
@@ -505,9 +507,9 @@ def build_kid(spec):
         # button on top
         add("Cap", superellipsoid(hc + np.array([0, 0, hr[2] * 1.07]), (0.012, 0.012, 0.008), nu=10, nv=6))
 
-    # ---- arms (right arm forward, left arm back), short sleeves, round hands
+    # ---- arms (right arm forward, left arm back, elbows bent ~90 deg), short sleeves, round hands
     sh_z = torso_c[2] + 0.105
-    for side, (a1, a2) in ((-1.0, (42.0, 92.0)), (1.0, (-34.0, 18.0))):
+    for side, (a1, a2) in ((-1.0, (30.0, 118.0)), (1.0, (-40.0, 50.0))):
         shoulder = np.array([0.0, side * 0.148, sh_z])
         elbow, wrist = _limb(shoulder, a1, a2, 0.135, 0.12, abduct=10.0, side=side)
         path = [shoulder, (shoulder + elbow) / 2, elbow, (elbow + wrist) / 2, wrist]
@@ -625,12 +627,9 @@ def _write_kid(name, spec, out_dir: pathlib.Path):
     L.append(")")
     L.append("")
     L.append(f'def Xform "{root}" (')
-    L.append('    prepend apiSchemas = ["PhysicsRigidBodyAPI"]')
+    L.append('    kind = "component"')
     L.append(")")
     L.append("{")
-    L.append("    bool physics:kinematicEnabled = 1")
-    L.append("    bool physics:rigidBodyEnabled = 1")
-    L.append("")
     L.append('    def Scope "Looks"')
     L.append("    {")
     for mat in parts:
@@ -683,18 +682,6 @@ def _write_kid(name, spec, out_dir: pathlib.Path):
         L.append('            uniform token subdivisionScheme = "none"')
         L.append("        }")
     L.append("    }")
-    L.append("")
-    L.append('    def Cube "Collider" (')
-    L.append('        prepend apiSchemas = ["PhysicsCollisionAPI"]')
-    L.append("    )")
-    L.append("    {")
-    L.append("        double size = 1")
-    L.append('        uniform token purpose = "guide"')
-    L.append(f"        float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]")
-    L.append(f"        double3 xformOp:translate = (0, 0, {_f(H / 2)})")
-    L.append(f"        float3 xformOp:scale = (0.3, 0.38, {_f(H)})")
-    L.append('        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]')
-    L.append("    }")
     L.append("}")
     L.append("")
     path = out_dir / f"{name}.usda"
@@ -718,7 +705,7 @@ def build(out_dir: pathlib.Path) -> dict:
         "bbox": bbox,
         "triangles": tris,
         "root_prims": {f: f[:-5] for f in files},
-        "physics": "root is a kinematic rigid body; one guide-purpose Cube collider 0.30 x 0.38 x height",
+        "physics": "none (pure visuals; the machine config supplies a box for the 3D view)",
         "origin": "between the feet on the ground, facing +x",
     }
 

@@ -9,16 +9,22 @@ Unless --skip-build is given it runs
 
     uv run --with numpy python scripts/build_assets.py --out <assets-dir>
 
-(or, if build_assets.py does not exist, every scripts/assets/gen_*.py that has a __main__ block,
-each with --out <assets-dir>). It then packs every .usda and .png in the assets directory, plus
-manifest.json if present, FLAT at the root of a .tar.gz written to a temporary folder outside the
-repo, and runs:
+and stops (exit 1) when any generator fails or a file fails validation. Then it checks the set:
+
+  * every file the machine config references must be there: the usd_path of every prop that
+    scripts/build_config.py writes, plus the two-in-one tool file (estate.TOOL_FILE);
+  * every @./name@ reference inside every packed .usda must name a file in the assets directory
+    (the only allowed unresolved reference is OmniPBR.mdl, which Omniverse brings itself).
+
+A failed check stops the upload; --allow-partial downgrades the checks to warnings. It then packs
+every .usda and .png in the assets directory, plus manifest.json if present, FLAT at the root of a
+.tar.gz written to a temporary folder outside the repo, and runs:
 
     viam packages upload --org-id <org> --name kazam-estate-assets --version <version> --type archive --path <tar>
 
 Isaac props then reference the files as "${packages.archive.kazam-estate-assets}/<file>.usda".
-It refuses to upload when estate.usda or the grass_tile_*.usda files are missing, unless
---allow-partial is given. Each version can be uploaded once, so use a new version every time.
+Each version can be uploaded once, so use a new version every time, then pin it with
+`python3 scripts/build_config.py --assets-version <version> --org-id <org>`.
 Needs uv and the viam CLI (run `viam login` first). --dry-run does everything except the upload.
 """
 
@@ -33,9 +39,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "scripts" / "build_assets.py"
-GEN_DIR = ROOT / "scripts" / "assets"
 NAME = "kazam-estate-assets"
 DEFAULT_ASSETS = ROOT / "build" / "estate-assets"
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import build_config  # noqa: E402  (also puts src/ on sys.path)
 
 
 def human(n: int) -> str:
@@ -48,28 +56,37 @@ def human(n: int) -> str:
 
 
 def build(assets: Path) -> None:
-    """Generate the assets into `assets` with build_assets.py, or each gen_*.py as a fallback."""
+    """Generate the assets into `assets` with scripts/build_assets.py; exit 1 if it fails."""
+    if not BUILD.exists():
+        sys.exit(f"{BUILD} is missing")
     assets.mkdir(parents=True, exist_ok=True)
-    if BUILD.exists():
-        cmd = ["uv", "run", "--with", "numpy", "python", str(BUILD), "--out", str(assets)]
-        print("Building:", " ".join(cmd))
-        if subprocess.run(cmd, cwd=ROOT).returncode != 0:
-            print(f"WARNING: {BUILD.name} exited with an error; checking what it wrote", file=sys.stderr)
-        return
-    gens = [g for g in sorted(GEN_DIR.glob("gen_*.py"))
-            if "__main__" in g.read_text(encoding="utf-8", errors="replace")
-            and "--out" in g.read_text(encoding="utf-8", errors="replace")]
-    if not gens:
-        sys.exit(f"neither {BUILD} nor any {GEN_DIR}/gen_*.py with a __main__ and --out was found")
-    print(f"{BUILD.name} not found, running {len(gens)} generator(s) one by one")
-    failed = []
-    for g in gens:
-        cmd = ["uv", "run", "--with", "numpy", "python", str(g), "--out", str(assets)]
-        print("   ", " ".join(cmd))
-        if subprocess.run(cmd, cwd=ROOT).returncode != 0:
-            failed.append(g.name)
-    if failed:
-        print("WARNING: these generators failed:", ", ".join(failed), file=sys.stderr)
+    cmd = ["uv", "run", "--with", "numpy", "python", str(BUILD), "--out", str(assets)]
+    print("Building:", " ".join(cmd))
+    code = subprocess.run(cmd, cwd=ROOT).returncode
+    if code != 0:
+        sys.exit(f"{BUILD.name} failed (exit {code}): fix the generator(s) above; nothing was uploaded")
+
+
+def required_files() -> list[str]:
+    """Every asset file the default machine config references (props and the two-in-one tool)."""
+    config = build_config.build()
+    needed = set(build_config.referenced_files(config))
+    tool = build_config.tool_file()
+    if tool:
+        needed.add(tool)
+    return sorted(needed)
+
+
+def check_set(assets: Path, files: list[Path]) -> list[str]:
+    """Problems that would break the scene on the machine: missing config files, dangling references."""
+    problems = []
+    names = {p.name for p in files}
+    for f in required_files():
+        if f not in names:
+            problems.append(f"{f} is referenced by the machine config but is not in {assets}")
+    for name, ref in build_config.dangling_refs(assets, [n for n in names if n.endswith(".usda")]):
+        problems.append(f"{name} references @{ref}@, which is not a file in {assets}")
+    return problems
 
 
 def collect(assets: Path) -> list[Path]:
@@ -98,7 +115,7 @@ def main() -> int:
                     help=f"where the generated assets live (default {DEFAULT_ASSETS.relative_to(ROOT)})")
     ap.add_argument("--skip-build", action="store_true", help="pack the assets already in --assets-dir")
     ap.add_argument("--allow-partial", action="store_true",
-                    help="upload even if estate.usda or the grass tiles are missing")
+                    help="upload even if config files or referenced files are missing (warn instead)")
     ap.add_argument("--dry-run", action="store_true", help="build the archive but do not upload it")
     args = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # keep our lines in order with the child processes'
@@ -118,14 +135,10 @@ def main() -> int:
 
     files = collect(assets)
     names = {p.name for p in files}
-    tiles = sorted(n for n in names if n.startswith("grass_tile_") and n.endswith(".usda"))
-    problems = []
-    if "estate.usda" not in names:
-        problems.append("estate.usda is missing")
-    if not tiles:
-        problems.append("no grass_tile_*.usda files")
+    tiles = sorted(n for n in names if n.startswith("grass_") and n.endswith(".usda"))
     if not files:
         sys.exit(f"no .usda or .png files in {assets}")
+    problems = check_set(assets, files)
 
     work = Path(tempfile.mkdtemp(prefix="kazam-estate-upload-"))
     tar_path = work / f"{NAME}-{args.version}.tar.gz"
@@ -139,17 +152,21 @@ def main() -> int:
             tar.add(p, arcname=p.name)
     usda = sum(1 for n in names if n.endswith(".usda"))
     png = sum(1 for n in names if n.endswith(".png"))
-    print(f"Total: {len(files)} files ({usda} .usda, {png} .png, {len(tiles)} grass tiles), "
+    print(f"Total: {len(files)} files ({usda} .usda, {png} .png, {len(tiles)} grass files), "
           f"{human(total)} uncompressed, {human(tar_path.stat().st_size)} compressed")
     print("Archive:", tar_path)
 
     if problems:
-        msg = "; ".join(problems)
-        if args.allow_partial:
-            print(f"WARNING: partial asset set ({msg}); continuing because --allow-partial was given",
-                  file=sys.stderr)
-        else:
-            sys.exit(f"refusing to upload: {msg}. Build the full set or pass --allow-partial.")
+        tag = "WARNING" if args.allow_partial else "PROBLEM"
+        for p in problems:
+            print(f"{tag}: {p}", file=sys.stderr)
+        if not args.allow_partial:
+            sys.exit(f"refusing to upload: {len(problems)} problem(s) above. "
+                     f"Build the full set or pass --allow-partial.")
+        print(f"WARNING: continuing with an incomplete asset set because --allow-partial was given",
+              file=sys.stderr)
+    else:
+        print(f"Checked: every file the machine config needs and every @./file@ reference is in the archive")
 
     upload = ["viam", "packages", "upload", "--org-id", args.org_id, "--name", NAME,
               "--version", args.version, "--type", "archive", "--path", str(tar_path)]
@@ -162,7 +179,8 @@ def main() -> int:
     entry = {"name": NAME, "package": f"{args.org_id}/{NAME}", "type": "archive", "version": args.version}
     print(f'\nPut this in the "packages" list of the machine config (replace any old {NAME} entry):')
     print(json.dumps(entry, indent=2))
-    print('Props then use "usd_path": "${packages.archive.' + NAME + '}/<file>.usda"')
+    print('Props then use "usd_path": "${packages.archive.' + NAME + '}/<file>.usda". Regenerate the config with:')
+    print(f"    python3 scripts/build_config.py --assets-version {args.version} --org-id {args.org_id} --check")
     return 0
 
 
