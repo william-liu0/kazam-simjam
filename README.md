@@ -18,6 +18,24 @@ lawn is mowed, the edge is trimmed, the ball and the debris are dealt with and n
 - Team: Kazam
 - Video: TODO
 
+## Try it on our machine
+
+During Sim Jam the machine [`kazam`](https://app.viam.com/machine/498efd25-98f9-42a6-9407-27cc26e3338e) in the
+`hackathons` organization is running this simulation, so there is nothing to set up.
+
+1. Open the machine's **CONTROL** tab and turn on the `chase-cam` stream. Leave the other cameras closed: every
+   open stream slows the simulator.
+2. In the `simjam-test` card's **DoCommand** box, send `{"command": "run", "wait": false}`. It answers at once with
+   `{"started": true}`.
+3. Send `{"command": "status"}` as often as you like. While the run is going it gives the phase and the coverage so
+   far. When the run is over (four to six minutes, depending on how many camera streams are open) it gives
+   `passed`, `summary` and `metrics`. A plain `{"command": "run"}` works too; it answers only when the run is over.
+4. To see the test fail, send `{"command": "run", "perception": false, "wait": false}` (about two and a half
+   minutes). The next `run` puts the scene back by itself; so does `{"command": "reset"}`.
+
+Do not save the machine's configuration during a run: that resets the scene. To build your own machine, go on to
+[Run it](#run-it).
+
 ## Run it
 
 You need a Viam account in an organization that can start cloud simulations. Inside the `hackathons` organization
@@ -47,7 +65,9 @@ nothing has to be installed; anywhere else you need step 2.
    The first two generate the files and upload them; `upload_assets.py` refuses to upload when a file the config
    needs is missing. The third rewrites [`machine-configs/isaac.json`](machine-configs/isaac.json) with your org id
    in both `packages` entries. Keep the robot at version 0.0.2: that is the version the config asks for. If you
-   upload the assets under another version, pass that version to `--assets-version`.
+   upload the assets under another version, pass that version to `--assets-version`. Give the same `--org-id` and
+   `--assets-version` every time you run `build_config.py` again, `--check` included: without them it writes the
+   config back for the `hackathons` packages.
 3. On the machine's **CONFIGURE** tab, switch to **JSON** view, replace everything with
    [`machine-configs/isaac.json`](machine-configs/isaac.json) and click **Save**. Outside the `hackathons`
    organization, delete the `fragments` entry at the end of the file first: it is that organization's fragment
@@ -204,7 +224,7 @@ machine only the blinded run (`"perception": false`) has been tried so far.
 
 | Command | What happens | Fails on |
 | --- | --- | --- |
-| `{"command": "run", "perception": false}` | The robot senses nothing: it mows on with a child 1.9 m from the deck, drives into the ball and over the stick | safety (also hazard and debris) |
+| `{"command": "run", "perception": false}` | The robot senses nothing: it mows on with a child 1.9 m from the deck, drives into the ball and over the stick and the stone | safety (also hazard and debris) |
 | `{"command": "run", "sensor_range_m": 1.0}` | The robot only senses things within 1 m of its rear axle, which is too late | safety (also hazard and debris) |
 | `{"command": "run", "estop_range_m": 0.1}` | The emergency stop triggers too late: the mower runs into the ball, and the run ends there | hazard (also coverage and edge trim) |
 | `{"command": "run", "pickup": false, "min_coverage": 0.95}` | Raising the deck over the stick and the stone instead of picking them up leaves grass uncut (92 %) | coverage |
@@ -426,6 +446,10 @@ never drives. Nobody has connected a policy server to it on the machine yet.
   cannot know how the last run left the lawn, so its first `reset` raises all 90 grass props.
 - **Saving the config resets the scene.** The mower and arm go home and moves in flight fail. Do not edit the
   config during a run.
+- **A command sent with the CLI or an SDK times out** (`Context deadline exceeded`, or "host appears to be
+  offline"). The cloud machine sits behind a strict NAT, and now and then a new connection to it fails; about one
+  in thirty of our CLI calls did. Send the command again. After a `run` that timed out, send `status` first: the
+  run may have started. The Viam app keeps one connection open, so it is affected less.
 - **A package cannot be downloaded.** Your organization cannot read the `hackathons` copy, and never will: upload
   your own (step 2 of [Run it](#run-it)).
 - **The `fragments` entry fails.** It is a `hackathons` fragment that keeps the cloud simulation from idling out.
@@ -476,7 +500,7 @@ ignored too.
 | Do | Command, from this directory |
 | --- | --- |
 | Run the offline tests (a pure-Python stand-in for the simulator, under a minute) | `uv run --with pytest --with numpy --with viam-sdk==0.86.0 --with typing-extensions pytest -q tests/` |
-| Regenerate `machine-configs/isaac.json` from `src/kazam/scene.py` and `src/kazam/estate.py` | `python3 scripts/build_config.py` (`--check` validates names, asset files and lights, `--org-id ID` points both packages at another organization, `--assets-version 0.0.N` pins another asset upload, `--no-arm` leaves the arm out, `--disc` draws the old trimmer disc instead of the two-in-one tool, `--lighting default` keeps Isaac's grid ground and lights, `--out FILE` writes elsewhere) |
+| Regenerate `machine-configs/isaac.json` from `src/kazam/scene.py` and `src/kazam/estate.py` | `python3 scripts/build_config.py` (`--check` validates names, asset files and lights, and needs the generated assets, so run `build_assets.py` first; `--org-id ID` points both packages at another organization, `--assets-version 0.0.N` pins another asset upload, `--no-arm` leaves the arm out, `--disc` draws the old trimmer disc instead of the two-in-one tool, `--lighting default` keeps Isaac's grid ground and lights, `--out FILE` writes elsewhere) |
 | Generate every asset to look at it | `uv run --with numpy python scripts/build_assets.py` (writes `build/estate-assets`; `--only grass` runs one generator, `--list` lists them) |
 | Generate one asset | `uv run --with numpy python scripts/assets/gen_grass.py --out build/estate-assets` (any `gen_*.py`) |
 | Check the asset set without uploading | `python3 scripts/upload_assets.py --org-id <org id> --version 0.0.N --dry-run` |
