@@ -1,4 +1,4 @@
-# Kazam: an autonomous estate mower that stops for children, clears the way and trims the edge
+# Kazam: an AI-powered autonomous robot for commercial landscaping that stops for children and animals. Uses a 2-in-1 robotic arm to trim the edges and move obstructing objects.
 
 > [!IMPORTANT]
 > **All of our videos are in the [`Videos/`](Videos/) folder.** Start with
