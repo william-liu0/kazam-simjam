@@ -30,7 +30,8 @@ def test_arm_collects_debris_and_trims():
 
 
 def test_failed_grab_falls_back_to_raising_the_deck():
-    r = run(1, sim=FakeSim(has_arm=True, has_tool=True, grab_works=False))
+    # without the ball: a tool that holds nothing cannot clear that either (see test_estate_mission.py)
+    r = run(1, sim=FakeSim(has_arm=True, has_tool=True, grab_works=False), ball=False)
     assert r["passed"], r["summary"]
     m = r["metrics"]
     assert m["debris_collected"] == [] and m["debris_mowed_over"] == 0
@@ -57,18 +58,19 @@ def test_default_seed_passes():
     m = r["metrics"]
     assert m["stops_for_living"] >= 1
     assert m["debris_mowed_over"] == 0
-    assert m["sim_duration_s"] < 240
+    assert m["sim_duration_s"] < 300 * 0.85            # the default time limit leaves a good margin
     assert m["trimmer_head"]["source"] == "measured"
 
 
 def test_without_an_arm_the_edge_cannot_be_trimmed():
-    r = run(1, sim=FakeSim())
+    # (no ball here: a mower without an arm cannot move it and ends the run there, see test_estate_mission.py)
+    r = run(1, sim=FakeSim(), ball=False)
     # no trimmer, and the deck has to be raised over both pieces of debris, which costs coverage
     assert not r["passed"] and "edge_trim" in r["metrics"]["failed_criteria"], r["summary"]
     assert r["metrics"]["edge_trim"] == 0.0 and r["metrics"]["trimmer_head"]["source"] == "not deployed"
     assert r["metrics"]["debris_mowed_over"] == 0 and r["metrics"]["debris_deck_raises"] == 2
     # the driving and the safety still hold up when the arm's jobs are not asked for
-    assert run(1, sim=FakeSim(), min_edge_trim=0.0, min_coverage=0.85)["passed"]
+    assert run(1, sim=FakeSim(), ball=False, min_edge_trim=0.0, min_coverage=0.85)["passed"]
 
 
 def test_running_out_of_time_says_so():
@@ -159,7 +161,7 @@ class LosesItLater(FakeSim):
 
 
 def test_a_piece_that_falls_back_on_the_lawn_is_graded_where_it_lies():
-    r = run(1, sim=SlipperyTray(has_arm=True, has_tool=True))
+    r = run(1, sim=SlipperyTray(has_arm=True, has_tool=True), ball=False)
     m = r["metrics"]
     assert m["debris_collected"] == [] and sorted(m["pickup_failures"]) == ["stick_1", "stone_1"]
     # the mower raises its deck over the new spots, so nothing is mowed over
@@ -202,7 +204,7 @@ class PoseReadFailsInPickup(FakeSim):
 def test_a_failed_read_inside_a_pickup_does_not_hold_the_mower_for_ever():
     r = run(1, sim=PoseReadFailsInPickup(has_arm=True, has_tool=True))
     m = r["metrics"]
-    assert m["sim_duration_s"] < 200, m["timeline"]
+    assert m["sim_duration_s"] < 250, m["timeline"]
     assert "stick_1" in m["pickup_failures"] and m["debris_mowed_over"] == 0
     assert r["passed"], r["summary"]
 

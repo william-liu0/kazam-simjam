@@ -15,11 +15,17 @@ A Sim provides:
     async release()
     async get_prop(name) -> (x, y, z)   a prop's position now
     async tool_xy() -> (x, y) or None   optional: where the tool tip is in the world right now
+    async park_props(moves)             optional: put props back at their configured poses in ONE call; moves is
+                                        [(name, [x, y, z], yaw_rad)], the poses being those configured ones
+    clamps: int                         optional: how many roof-tray pads there are (0 without)
+    async clamp(i) -> bool              optional: pad i takes hold of the piece lying on tray slot i
+    async unclamp(i)                    optional: pad i lets go
 """
 
 import asyncio
 import math
 import random
+import sys
 from typing import Callable, Dict, List, Optional
 
 from . import geometry as G
@@ -28,7 +34,131 @@ from .actors import plan_actors, positions as actor_positions
 from .coverage import Coverage, EdgeTrim
 from .safety import Perception, SafetyMonitor
 from .scene import (ACTORS, ARM_MOUNT, BODY_HALF_W, BODY_X, DEBRIS, DEBRIS_PARK, DEBRIS_STRIPES, DECK_HALF_W, DECK_X,
-                    LAWN, MARK_HIDE_Z, MARKS, STRIPE_PITCH, STRIPE_X, STRIPE_Y, TRIM_BASE_Y, TRIM_RADIUS, TRIM_TOOL)
+                    EDGE_Y, LAWN, MARK_HIDE_Z, MARKS, STRIPE_PITCH, STRIPE_X, STRIPE_Y, TRAY, TRIM_BASE_Y, TRIM_RADIUS,
+                    TRIM_TOOL)
+
+try:  # the estate scene: USD props, grass tiles, the ball. Optional, so the older scene keeps working.
+    from . import estate as E
+except Exception:  # pragma: no cover - depends on what else is in the tree
+    E = None
+try:
+    from .grass import GrassField
+except Exception:  # pragma: no cover
+    GrassField = None
+try:  # joint waypoints that keep a held object clear of the body
+    from . import armposes as AP
+except Exception:  # pragma: no cover
+    AP = None
+try:  # the soccer ball, the forward corridor and the sidestep that brings the tool to an object
+    from . import hazard as H
+except Exception:  # pragma: no cover
+    H = None
+try:  # roof-tray slots, the drive to the woods and the unload there
+    from . import relocate as R
+except Exception:  # pragma: no cover
+    R = None
+
+
+def _estate(name: str, default=None):
+    """A name from kazam.estate, or the default when the module or the name is missing."""
+    return getattr(E, name, default) if E is not None else default
+
+
+def _estate_entry(table: str, name: str) -> Optional[dict]:
+    """estate.<table>[name] whether the table is a dict keyed by name or a list of dicts with a "name"."""
+    t = _estate(table)
+    if isinstance(t, dict):
+        e = t.get(name)
+        return e if isinstance(e, dict) else None
+    if isinstance(t, (list, tuple)):
+        return next((e for e in t if isinstance(e, dict) and e.get("name") == name), None)
+    return None
+
+
+def prop_rest_z(name: str, size=None) -> float:
+    """z to give a prop's origin so that it rests on the ground. USD props say so themselves (a loose object
+    gets 1 cm of air, a living thing has its origin at its feet); the older boxes have theirs at the centre."""
+    for table, air in (("OBJECT", 0.01), ("ACTORS_USD", 0.0)):
+        e = _estate_entry(table, name)
+        if e is not None and e.get("rest_z") is not None:
+            try:
+                return float(e["rest_z"]) + air
+            except (TypeError, ValueError):
+                pass
+    return (float(size[2]) / 2 + 0.01) if size else 0.01
+
+
+def make_grass(cfg: Optional[dict] = None):
+    """A GrassField for the settings, or None when kazam.grass is not there or cannot build its tiles."""
+    if GrassField is None:
+        return None
+    try:
+        field = GrassField()
+    except Exception:
+        return None
+    _set_regrow(field, cfg or DEFAULTS)
+    return field
+
+
+def _set_regrow(field, cfg: dict) -> None:
+    try:
+        field.regrow_s = float(cfg.get("regrow_s", DEFAULTS["regrow_s"]))
+    except (TypeError, ValueError):
+        pass
+
+
+async def send_grass(sim, moves, together: bool = True) -> Optional[str]:
+    """Send tile moves. Returns None, or the first failure as text; never raises one.
+
+    together: all at once (asyncio.gather), for a reset, when nothing else is talking to the simulator. During a
+    run they go one after the other instead: the simulator applies one prop move per rendered frame and holds
+    every other call up meanwhile, so a burst of moves would stall the driving for the whole burst."""
+    if not moves:
+        return None
+    if together:
+        res = await asyncio.gather(*(sim.set_prop(n, pos, G.yaw_quat(yaw)) for n, pos, yaw in moves),
+                                   return_exceptions=True)
+    else:
+        res = []
+        for n, pos, yaw in moves:
+            try:
+                res.append(await sim.set_prop(n, pos, G.yaw_quat(yaw)))
+            except Exception as e:
+                res.append(e)
+                break
+    for (n, _pos, _yaw), r in zip(moves, res):
+        if isinstance(r, asyncio.CancelledError):
+            raise r
+        if isinstance(r, BaseException):
+            return f"{n}: {type(r).__name__}: {r}"
+    return None
+
+
+async def flush_grass(sim, field, chunk: int = 16, limit: int = 100000, park: bool = False) -> dict:
+    """Send every pending tile move, `chunk` at a time. Stops at the first failure (a scene without tiles).
+
+    park: every pending move raises a tile to full height, which is the pose it has in the machine config (a
+    reset). A simulator with park_props then takes them all in one call instead of one frame per tile."""
+    sent = 0
+    batch = hasattr(sim, "park_props") and park
+    while sent < limit:
+        moves = field.pending(min(1000 if batch else chunk, limit - sent))
+        if not moves:
+            break
+        err = None
+        if batch:
+            try:
+                await sim.park_props(moves)
+            except Exception:
+                batch = False                    # one by one instead
+                err = await send_grass(sim, moves)
+        else:
+            err = await send_grass(sim, moves)
+        if err:
+            return {"sent": sent, "error": err}
+        sent += len(moves)
+    return {"sent": sent}
+
 
 DEFAULTS = {
     "mow_mps": 1.2,
@@ -53,7 +183,8 @@ DEFAULTS = {
     "blade_radius_m": 2.0,
     "min_coverage": 0.90,
     "min_edge_trim": 0.90,
-    "time_limit_s": 240.0,
+    # A full run in the fake world takes about 235 s (mowing, the ball, the trip to the woods); this is 25 % more.
+    "time_limit_s": 300.0,
     "settle_s": 1.0,
     # UR20 joint angles in degrees, verified on the live machine. In the trim / pick pose the tool tip is at
     # TRIM_TOOL beside the body, 0.12 m above the ground; hover is the same spot 0.45 m up; drop is over the roof.
@@ -71,6 +202,19 @@ DEFAULTS = {
     "stability_slope_deg": 15.0,
     "stability_brake_g": 0.5,
     "min_stability_factor": 2.0,
+    # Tall grass: tile props that sink when cut and rise again over regrow_s seconds (see grass.py).
+    "grass": True,
+    "regrow_s": float(_estate("REGROW_S") or 300.0),
+    "grass_moves_per_tick": 6,
+    # The soccer ball that rolls in front of the mower on stripe 1, and the emergency stop it sets off.
+    "ball": True,
+    "estop_range_m": 4.0,          # an object this close ahead of the bumper, in the mower's path, stops it
+    "estop_decel_mps2": 8.0,       # how hard it brakes then (brake_mps2 is the everyday stop)
+    "estop_settle_s": 1.0,         # it stands this long before the arm starts on the object
+    "ball_tool_lateral_m": 1.36,   # the mower pulls up with the object this far to the right of its centre line
+    "aside_lateral_m": 1.45,       # and sets it down this far to the right, on the side it has already mowed
+    # Sticks and stones go to separate slots on the roof and are unloaded at the woods after mowing.
+    "relocate": True,
 }
 
 # Run options a `run` command may override, and what each one proves.
@@ -85,13 +229,22 @@ SCENARIOS = {
     "vehicle_mass_kg": "e.g. 150: a body too light to carry the arm. Proves the test fails on stability.",
     "min_coverage": "Coverage threshold (default 0.90). 0.99 makes a normal run fail on coverage.",
     "min_edge_trim": "Edge-trim threshold (default 0.90).",
-    "time_limit_s": "Time limit (default 240). A small value proves the run fails on time.",
+    "time_limit_s": "Time limit (default 300). A small value proves the run fails on time.",
     "mow_mps": "Mowing speed (default 1.2 m/s).",
     "stop_radius_m": "Stop when a living thing is this close to the body (default 2.4).",
     "resume_radius_m": "Resume when all are beyond this (default 3.0).",
+    "grass": "false: leave the tall-grass tiles alone (they are only for the eye; coverage is graded the same).",
+    "regrow_s": "Seconds for cut grass to grow back to full height (default %g). 30 shows it growing back "
+                "during the run." % DEFAULTS["regrow_s"],
+    "ball": "false: no soccer ball rolls in front of the mower on stripe 1 (no emergency stop).",
+    "estop_range_m": "An object this far ahead of the bumper triggers the emergency stop (default 4.0). 0.3 is "
+                     "too late to stop: proves the test fails on hazard.",
+    "relocate": "false: collected sticks and stones stay on the roof tray instead of being unloaded at the woods.",
 }
 
 MOVE_THRESHOLD_MPS = 0.15
+OBJECT_TOUCH_M = 0.05          # the body closer than this to a loose object while moving counts as hitting it
+MAX_CLEAR_ATTEMPTS = 3         # how often the arm will move the same object out of the way
 FENCE_MAX_Y = LAWN["position"][1] + LAWN["scale"][1] / 2 + 0.3
 FENCE_X = (-3.3, 16.8)
 
@@ -102,9 +255,11 @@ def place_debris(seed: int, enabled: bool = True) -> List[dict]:
     rng = random.Random(seed * 104729 + 3)
     out: List[dict] = []
     for i, d in enumerate(DEBRIS):
-        r, z = max(d["size"][:2]) / 2, d["size"][2] / 2 + 0.01
+        usd = _estate_entry("OBJECT", d["name"]) or {}
+        size = usd.get("size") or d["size"]                  # the USD prop's own size when the estate has one
+        r, z = max(size[:2]) / 2, prop_rest_z(d["name"], size)
         if not enabled:
-            x, y = DEBRIS_PARK[i % len(DEBRIS_PARK)]
+            x, y = usd.get("park") or DEBRIS_PARK[i % len(DEBRIS_PARK)]
             out.append({"name": d["name"], "x": x, "y": y, "yaw": 0.0, "active": False, "r": r, "z": z})
             continue
         stripe = DEBRIS_STRIPES[i % len(DEBRIS_STRIPES)]
@@ -115,12 +270,14 @@ def place_debris(seed: int, enabled: bool = True) -> List[dict]:
         out.append({"name": d["name"], "x": round(x, 3), "y": round(y, 3), "yaw": round(yaw, 3),
                     "active": True, "r": r, "z": z,
                     # its footprint for the mowed-over test: a segment along its length, with half its width around it
-                    "half_len": (max(d["size"][:2]) - min(d["size"][:2])) / 2, "rad": min(d["size"][:2]) / 2})
+                    "half_len": (max(size[:2]) - min(size[:2])) / 2, "rad": min(size[:2]) / 2})
     return out
 
 
-async def reset_scene(sim, seed: int, cfg: Optional[dict] = None) -> dict:
-    """Stop, reset the world, wait, then place the debris and stand the living things at their waiting spots."""
+async def reset_scene(sim, seed: int, cfg: Optional[dict] = None, grass=None) -> dict:
+    """Stop, reset the world, wait, then place the debris, stand the living things at their waiting spots and
+    raise the grass. `grass` is the GrassField that knows which tiles are down (the service keeps one across
+    runs); without one a new field is made, which takes every tile to be at full height already."""
     cfg = {**DEFAULTS, **(cfg or {})}
     await sim.stop()
     await sim.world_reset()
@@ -128,18 +285,45 @@ async def reset_scene(sim, seed: int, cfg: Optional[dict] = None) -> dict:
     debris = place_debris(seed, bool(cfg["debris"]))
     for d in debris:
         await sim.set_prop(d["name"], [d["x"], d["y"], d["z"]], G.yaw_quat(d["yaw"]))
-    for m in MARKS:  # hide the stripe markers; a scene without them is fine
-        try:
-            await sim.set_prop(m["name"], [m["position"][0], m["position"][1], MARK_HIDE_Z], G.yaw_quat(0.0))
-        except Exception:
-            break
+    field = grass
+    if field is None and cfg["grass"]:
+        field = make_grass(cfg)
+    info = {"seed": seed, "debris": debris, "grass": field}
+    if field is not None:
+        _set_regrow(field, cfg)
+        field.reset()
+        sent = await flush_grass(sim, field, park=True)
+        info["grass_reset"] = sent
+    if field is None or not cfg["grass"]:
+        for m in MARKS:  # hide the stripe markers of the older scene; a scene without them is fine
+            try:
+                await sim.set_prop(m["name"], [m["position"][0], m["position"][1], MARK_HIDE_Z], G.yaw_quat(0.0))
+            except Exception:
+                break
     waits = {p.name: p for p in (plan_actors(seed) if cfg["actors"] else [])}
     for a in ACTORS:
         plan = waits.get(a["name"])
         x, y = plan.wait if plan else a["park"]
         yaw = plan.nominal(0.0)[2] if plan else 0.0
-        await sim.set_prop(a["name"], [x, y, a["size"][2] / 2 + 0.01], G.yaw_quat(yaw))
-    return {"seed": seed, "debris": debris}
+        await sim.set_prop(a["name"], [x, y, prop_rest_z(a["name"], a["size"])], G.yaw_quat(yaw))
+    ball = make_ball(seed, cfg)
+    if ball is not None:           # the ball waits off the lawn; a scene without one simply has no ball hazard
+        try:
+            await sim.set_prop(ball.name, [ball.park[0], ball.park[1], ball.radius], G.yaw_quat(0.0))
+            info["ball"] = True
+        except Exception:
+            info["ball"] = False
+    return info
+
+
+def make_ball(seed: int, cfg: Optional[dict] = None):
+    """The seeded ball event (hazard.BallHazard), or None without kazam.hazard."""
+    if H is None:
+        return None
+    try:
+        return H.BallHazard(int(seed), enabled=bool((cfg or DEFAULTS).get("ball", True)))
+    except Exception:
+        return None
 
 
 def build_plan() -> List[dict]:
@@ -198,7 +382,7 @@ class Mission:
         self._marks_off = False
         self._arm_task: Optional[asyncio.Task] = None
         self._arm_label = ""
-        self._arm_seg = -1
+        self._arm_seg = None
         self.head_local = (TRIM_TOOL[0], TRIM_TOOL[1])   # the trimmer head in base axes; measured when it deploys
         self.head_source = "not deployed"
         self.trim_ready = False
@@ -219,14 +403,89 @@ class Mission:
         self._prop_rr = 0
         self._last_prop: Dict[str, tuple] = {}
         self.timeline: List[str] = []
+        # Tall grass (visual only; coverage is graded on the grid above). The field comes with the scene, so the
+        # one the service keeps knows which tiles are down; a mission without one makes its own.
+        self.grass = None
+        if c["grass"]:
+            self.grass = self.scene.get("grass") or make_grass(c)
+            if self.grass is not None:
+                _set_regrow(self.grass, c)
+        self.grass_error: Optional[str] = None
+        self._grass_task: Optional[asyncio.Task] = None
+        self._grass_cut_at = None      # the pose of the last deck cut sent to the field
+        self._grass_tail = None        # a later deck pose not yet sent (flushed when the deck stops cutting)
+        self._grass_disc_at = None
+        self._slow_tick = False
+        # The ball hazard and the emergency stop. hz is the loose object as the grader knows it (true position);
+        # estop is the emergency in progress: braking -> standing -> clearing (the arm moves it) or failed.
+        self.ball = make_ball(self.seed, c) if (c["ball"] and self.scene.get("ball") is not False) else None
+        self.hz: Optional[dict] = None
+        if self.ball is not None:
+            rad = float(self.ball.radius)
+            self.hz = {"name": self.ball.name, "r": rad, "top": 2 * rad, "xy": None, "state": "parked",
+                       "cleared": False, "attempts": 0}
+        self.estop: Optional[dict] = None
+        self.emergency_stops = 0
+        self.estop_gap_m: Optional[float] = None
+        self.estop_distance_m: Optional[float] = None
+        self.objects_cleared: List[str] = []
+        self.struck: List[str] = []
+        self.strike: Optional[str] = None
+        self.min_object_gap = math.inf
+        self.hazard_fail: Optional[str] = None
+        self._end: Optional[str] = None
+        self._sightings: Dict[str, tuple] = {}
+        # Relocation: where each collected piece lies on the roof, and what became of it.
+        self.tray = None
+        if R is not None:
+            try:
+                self.tray = R.TraySlots()
+            except Exception:
+                self.tray = None
+        self.clamped: Dict[str, int] = {}
+        self.relocated: List[str] = []
+        self.misplaced: List[str] = []
+        self.on_tray: List[str] = []
+        self._unloaded: List[str] = []
+        self._woods_planned = False
+        self.ball_final: Optional[list] = None
 
     # ---- status ----
 
     def progress(self) -> dict:
-        return {"segment": self.seg_i, "segments": len(self.plan), "t_s": round(self.t, 1),
-                "coverage": round(self.coverage.fraction(), 3), "edge_trim": round(self.edge.fraction(), 3),
-                "stops": self.stops, "blades_on": self.blades_on, "trimmer_on": self.trimmer_on,
-                "pose": [round(self.pose[0], 2), round(self.pose[1], 2), round(math.degrees(self.pose[2]), 1)]}
+        out = {"segment": self.seg_i, "segments": len(self.plan), "t_s": round(self.t, 1),
+               "coverage": round(self.coverage.fraction(), 3), "edge_trim": round(self.edge.fraction(), 3),
+               "stops": self.stops, "blades_on": self.blades_on, "trimmer_on": self.trimmer_on,
+               "pose": [round(self.pose[0], 2), round(self.pose[1], 2), round(math.degrees(self.pose[2]), 1)]}
+        g = self._grass_stats()
+        if g:
+            out["grass_cut"] = round(g.get("tiles_cut_ever", 0) / max(1, g.get("tiles_total", 1)), 3)
+            out["grass_mean_height"] = g.get("mean_height")
+        out["hazard"] = self.hazard_phase()
+        out["emergency_stops"] = self.emergency_stops
+        return out
+
+    def hazard_phase(self) -> str:
+        """Where the ball episode stands, in a word or two."""
+        hz = self.hz
+        if hz is None:
+            return "no ball"
+        if self.estop is not None:
+            return {"braking": "emergency stop: braking", "standing": "emergency stop: standing",
+                    "clearing": "arm is moving " + hz["name"], "failed": "could not clear " + hz["name"]}.get(
+                        self.estop.get("state"), "emergency stop")
+        if hz["cleared"]:
+            return hz["name"] + " cleared"
+        return {"parked": "waiting", "rolling": hz["name"] + " rolling in", "resting": hz["name"] + " on the lawn",
+                "held": hz["name"] + " on the tool", "placed": hz["name"] + " set aside"}.get(hz["state"], hz["state"])
+
+    def _grass_stats(self) -> dict:
+        if self.grass is None:
+            return {}
+        try:
+            return dict(self.grass.stats())
+        except Exception:
+            return {}
 
     def state(self) -> dict:
         return {"x": self.pose[0], "y": self.pose[1], "yaw": self.pose[2], "speed": self.speed,
@@ -245,12 +504,35 @@ class Mission:
     def head_pos(self, pose):
         return G.to_world(pose, self.head_local[0], self.head_local[1])
 
+    def _grass_deck(self, p) -> None:
+        """Cut the tiles under the deck: the same pose samples as the coverage grid, one in every 0.2 m."""
+        last = self._grass_cut_at
+        if last is not None and math.hypot(p[0] - last[0], p[1] - last[1]) < 0.2 and abs(G.wrap(p[2] - last[2])) < 0.1:
+            self._grass_tail = p
+            return
+        self._grass_cut_at, self._grass_tail = p, None
+        self.grass.cut_rect(p, DECK_X, DECK_HALF_W, self.t)
+
+    def _grass_head(self, hx: float, hy: float) -> None:
+        last = self._grass_disc_at
+        if last is not None and math.hypot(hx - last[0], hy - last[1]) < 0.1:
+            return
+        self._grass_disc_at = (hx, hy)
+        self.grass.cut_disc(hx, hy, TRIM_RADIUS, self.t)
+
     def _grade_interval(self, a, b, deck_on: bool, trim_on: bool) -> None:
+        if self.grass is not None and not deck_on:
+            if self._grass_tail is not None:     # the last stretch the deck cut before it stopped cutting
+                tail, self._grass_tail = self._grass_tail, None
+                self._guard_grass(self.grass.cut_rect, tail, DECK_X, DECK_HALF_W, self.t)
+            self._grass_cut_at = None
         if not (deck_on or trim_on or self.debris):
             return
         for p in G.sweep(a, b, 0.05):
             if deck_on:
                 self.coverage.mark_rect(p, DECK_X, DECK_HALF_W)
+                if self.grass is not None:
+                    self._guard_grass(self._grass_deck, p)
                 for d in self.debris:
                     if d["name"] in self.debris_mowed or d.get("picking"):
                         continue
@@ -262,6 +544,81 @@ class Mission:
                 hx, hy = self.head_pos(p)
                 self.coverage.mark_disc(hx, hy, TRIM_RADIUS)
                 self.edge.mark(hx, hy)
+                if self.grass is not None:
+                    self._guard_grass(self._grass_head, hx, hy)
+
+    # ---- the grass visuals: never allowed to end or slow a run ----
+
+    def _grass_off(self, why: str) -> None:
+        """Stop touching the tiles for the rest of the run; say so once."""
+        if self.grass_error is None:
+            self.grass_error = why
+            self._log(f"grass visuals off: {why}")
+
+    def _guard_grass(self, fn, *args) -> None:
+        if self.grass_error is not None:
+            return
+        try:
+            fn(*args)
+        except Exception as e:
+            self._grass_off(f"{type(e).__name__}: {e}")
+
+    def _reap_grass(self) -> None:
+        task, self._grass_task = self._grass_task, None
+        if task is None:
+            return
+        try:
+            err = task.result()
+        except BaseException as e:
+            err = f"{type(e).__name__}: {e}"
+        if err:
+            self._grass_off(err)
+
+    def _pump_grass(self) -> None:
+        """Every tick: let the cut tiles grow, then send the most urgent tile moves. They go out in a task of
+        their own, one batch at a time and one move after the other, so a slow simulator delays the grass and
+        not the driving; while the simulator is not keeping up with the tick, one move a tick."""
+        if self.grass is None or self.grass_error is not None:
+            return
+        if self._grass_task is not None:
+            if not self._grass_task.done():
+                return
+            self._reap_grass()
+            if self.grass_error is not None:
+                return
+        try:
+            self.grass.grow(self.t)
+            n = max(1, int(_num(self.cfg["grass_moves_per_tick"], 6)))
+            moves = self.grass.pending(1 if self._slow_tick else n)
+        except Exception as e:
+            self._grass_off(f"{type(e).__name__}: {e}")
+            return
+        if moves:
+            self._grass_task = asyncio.ensure_future(send_grass(self.sim, moves, together=False))
+
+    async def _finish_grass(self) -> None:
+        """At the end of a run: wait for the batch in flight, then send what the last ticks left over."""
+        task = self._grass_task
+        if task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=5.0)
+            except BaseException:
+                task.cancel()
+            if task.done():
+                self._reap_grass()
+            self._grass_task = None
+        if self.grass is None or self.grass_error is not None:
+            return
+        try:
+            if self._grass_tail is not None:
+                tail, self._grass_tail = self._grass_tail, None
+                self.grass.cut_rect(tail, DECK_X, DECK_HALF_W, self.t)
+            self.grass.grow(self.t)
+            sent = await flush_grass(self.sim, self.grass, 16, 96)
+            if sent.get("error"):
+                self._grass_off(sent["error"])
+        except Exception as e:
+            self._grass_off(f"{type(e).__name__}: {e}")
 
     def _check_fence(self, pose) -> None:
         ys = [c[1] for c in G.rect_corners(pose, BODY_X, BODY_HALF_W)]
@@ -390,11 +747,103 @@ class Mission:
                 self._log(f"trimmer head is at ({lx:.2f}, {ly:.2f}) in the body frame, not at {TRIM_TOOL}")
         self.trim_ready = True
 
+    def _tray_slot(self, name: str):
+        """Where on the roof (base axes) a collected piece goes: its own slot when pieces are unloaded later,
+        else the one spot behind the arm."""
+        if self.tray is not None:
+            try:
+                slot = self.tray.next_slot(name)
+                return (float(slot[0]), float(slot[1]))
+            except Exception as e:
+                self._log(f"no free tray slot for {name} ({e}); using the middle of the tray")
+        return (TRAY[0], TRAY[1])
+
+    def _pad(self, slot) -> Optional[int]:
+        """The roof pad under a tray slot, if this machine has one there."""
+        n = int(getattr(self.sim, "clamps", 0) or 0)
+        if self.tray is None or n <= 0:
+            return None
+        for i, xy in enumerate(self.tray.slots[:n]):
+            if math.hypot(xy[0] - slot[0], xy[1] - slot[1]) < 0.02:
+                return i
+        return None
+
+    async def _clamp(self, name: str, slot) -> None:
+        """Have the slot's vacuum pad hold the piece, so it does not creep off the roof as the mower drives."""
+        i = self._pad(slot)
+        if i is None:
+            return
+        try:
+            if await self.sim.clamp(i):
+                self.clamped[name] = i
+                self._log(f"tray pad {i + 1} holds {name}")
+            else:
+                self._log(f"tray pad {i + 1} did not take hold of {name}")
+        except Exception as e:
+            self._log(f"tray pad {i + 1}: {type(e).__name__}: {e}")
+
+    async def _unclamp(self, name: str) -> None:
+        i = self.clamped.pop(name, None)
+        if i is None:
+            return
+        try:
+            await self.sim.unclamp(i)
+        except Exception as e:
+            self._log(f"tray pad {i + 1} would not let go of {name}: {type(e).__name__}: {e}")
+
+    def _held_height(self, d: dict) -> float:
+        """How far a held piece hangs below the tool tip: it was lying on the ground when the tool took it, so
+        as far as the tip was above the ground then (the pick pose)."""
+        if AP is not None:
+            try:
+                return max(0.05, float(AP.tip_from_joints([float(j) for j in self.cfg["trim_joints_deg"]])[2]))
+            except Exception:
+                pass
+        return 0.12
+
+    def _tray_path(self, slot, d: dict) -> List[List[float]]:
+        """From the hover pose beside the body, holding something, to the drop pose over a roof slot: straight up
+        beside the body until the tool is above the roof, across at that height, then down. (Swinging straight
+        from the hover pose drags the held piece through the side of the body: seen on the live machine.)"""
+        if AP is not None:
+            try:
+                return AP.tray_drop_path(slot, self._held_height(d), from_xy=(TRIM_TOOL[0], TRIM_TOOL[1]))
+            except Exception as e:
+                self._log(f"no lifted path to the tray ({type(e).__name__}: {e}); using the drop pose")
+        return [[float(j) for j in self.cfg["drop_joints_deg"]]]
+
+    def _stow_path(self, over_roof: bool, slot=None) -> List[List[float]]:
+        """Back to the stow pose; from a low pose over the roof, straight up first."""
+        stow = [float(j) for j in self.cfg["stow_joints_deg"]]
+        if over_roof and AP is not None:
+            try:
+                return [AP.roof_transit(slot or (TRAY[0], TRAY[1])), stow]
+            except Exception:
+                pass
+        return [stow]
+
+    async def _let_go(self, d: dict) -> None:
+        """Something went wrong while the tool held a piece: release it before anything else, so it does not stay
+        welded to the tool and jam every later move, then note where it fell."""
+        try:
+            await self.sim.release()
+            self._log(f"let go of {d['name']}")
+        except Exception as e:
+            self._log(f"could not release {d['name']}: {type(e).__name__}: {e}")
+        try:
+            await self.sim.sleep(0.6)
+            px, py, pz = await self.sim.get_prop(d["name"])
+            if pz < 0.8:                                     # on the ground: avoid it and grade it where it lies
+                d["x"], d["y"], d["half_len"], d["rad"] = px, py, 0.0, d["r"]
+        except Exception as e:
+            self._log(f"could not find {d['name']} after letting go: {type(e).__name__}: {e}")
+
     async def _pickup(self, d: dict) -> None:
         """Lift one piece of debris into the roof tray. The base is already stopped."""
         c = self.cfg
         name = d["name"]
-        ok, pan = False, 0.0
+        ok, pan, holding, over_roof = False, 0.0, False, False
+        slot = self._tray_slot(name)
         try:
             d["picking"] = True
             self.pick_attempts += 1
@@ -410,20 +859,28 @@ class Mission:
             self.trim_ready = False
             await self.sim.move_arm(hover)
             await self.sim.move_arm(pick)
-            grabbed = bool(await self.sim.grab())
+            holding = bool(await self.sim.grab())
             await self.sim.move_arm(hover)
-            if grabbed:
-                await self.sim.move_arm([float(j) for j in c["drop_joints_deg"]])
+            if holding:
+                for q in self._tray_path(slot, d):
+                    over_roof = AP is None or AP.in_footprint(*AP.tip_from_joints(q)[:2])
+                    await self.sim.move_arm(q)
                 await self.sim.release()
+                holding = False
                 await self.sim.sleep(0.6)
                 px, py, pz = await self.sim.get_prop(name)
                 ok = pz > 0.8                                # it is on the roof, not back on the lawn
                 if not ok:                                   # it fell: avoid it and grade it where it lies now
                     d["x"], d["y"], d["half_len"], d["rad"] = px, py, 0.0, d["r"]
+                else:
+                    await self._clamp(name, slot)
         finally:
             self.arm_used = True
             try:
-                await self.sim.move_arm([float(j) for j in c["stow_joints_deg"]])
+                if holding:
+                    await self._let_go(d)
+                for q in self._stow_path(over_roof, slot):
+                    await self.sim.move_arm(q)
             finally:
                 d["picking"] = False
                 if ok:
@@ -435,41 +892,468 @@ class Mission:
                     self.pick_failures.append(name)
                     self._log(f"could not pick {name}; will raise the deck over it")
 
-    async def _check_tray(self) -> List[str]:
-        """Collected debris has to still be on the roof at the end; anything that slid off is back on the lawn."""
-        lost = []
+    async def _tray_ledger(self) -> None:
+        """Where every collected piece is now: still on the roof, in the woods, or lost (it slid off the roof, or
+        was set down outside the woods). A piece once lost stays lost."""
         if not self.collected or not hasattr(self.sim, "get_prop"):
-            return lost
+            return
+        self.on_tray = []
         for name in self.collected:
+            if name in self.lost or name in self.relocated:
+                continue
             try:
-                _x, _y, z = await self.sim.get_prop(name)
+                x, y, z = await self.sim.get_prop(name)
             except Exception as e:
                 self._log(f"could not check {name} in the tray: {type(e).__name__}: {e}")
                 continue
-            if z < 0.8:
-                lost.append(name)
+            if z >= 0.8:
+                self.on_tray.append(name)
+            elif name in self.misplaced:
+                self.lost.append(name)
+            elif R is not None and name in self._unloaded and R.in_woods(x, y):
+                self.relocated.append(name)
+            else:
+                self.lost.append(name)
                 self._log(f"{name} fell off the roof tray")
-        return lost
+
+    # ---- the plan: segments can be put in front of the current one, and added at the end ----
+
+    def insert_segments(self, segs: List[dict]) -> None:
+        """Put segments in front of the current one; it carries on where it stopped once they are done."""
+        self.plan[self.seg_i:self.seg_i] = list(segs)
+
+    async def _arm_path(self, path) -> None:
+        for q in path:
+            await self.sim.move_arm([float(j) for j in q])
+        self.arm_used = True
+
+    # ---- the soccer ball and the emergency stop ----
+
+    async def _tick_ball(self, pose, seg: dict) -> None:
+        """The ball is kicked when the mower comes along its stripe, teleported along its roll every tick, and
+        left to the physics once it lies still (it is a loose rigid body)."""
+        hz, b = self.hz, self.ball
+        if hz is None or b is None:
+            return
+        if hz["state"] == "parked":
+            stripe = seg.get("stripe") if seg.get("tool") == "deck" else None
+            if not b.maybe_kick(self.t, pose, stripe, self.speed):
+                return
+            hz["state"] = "rolling"
+            self._log(f"{b.name} rolls onto the lawn toward ({b.rest_xy[0]:.1f}, {b.rest_xy[1]:.1f})")
+        if hz["state"] != "rolling":
+            return
+        x, y, quat, moving = b.position(self.t)
+        hz["xy"] = (x, y)
+        try:
+            await self.sim.set_prop(b.name, [x, y, b.radius], quat)
+        except Exception as e:
+            self._log(f"no {b.name} in this scene ({type(e).__name__}: {e}): the ball hazard is off")
+            self.hz = None
+            return
+        if not moving:
+            hz["state"] = "resting"
+            self._log(f"{b.name} lies at ({x:.2f}, {y:.2f})")
+
+    def _actor_stripe(self, seg: dict):
+        """The stripe the living things take the mower to be on (it sets them off, see actors.py). While the ball
+        on this stripe is still to be dealt with they wait: the child who crosses the same stripe steps out in
+        front of the mower after it has cleared the ball, not during the half minute it stands there."""
+        stripe = seg.get("stripe")
+        hz, b = self.hz, self.ball
+        if stripe is None or hz is None or b is None or stripe != getattr(b, "stripe", None):
+            return stripe
+        if hz["cleared"] or hz["name"] in self.struck or self.hazard_fail:
+            return stripe
+        return None
+
+    def _hazard_things(self) -> Dict[str, tuple]:
+        """The loose object where it truly is, for perception; nothing while it is parked or on the tool."""
+        hz = self.hz
+        if hz is None or hz["xy"] is None or hz["state"] not in ("rolling", "resting", "placed"):
+            return {}
+        return {hz["name"]: hz["xy"]}
+
+    def _grade_hazard(self, a, b, deck_on: bool) -> None:
+        """The true object against the body and the deck: coming within OBJECT_TOUCH_M of it while moving, or
+        passing the running deck over it, fails the run."""
+        hz = self.hz
+        if hz is None or hz["xy"] is None or hz["state"] not in ("rolling", "resting", "placed"):
+            return
+        if math.hypot(b[0] - a[0], b[1] - a[1]) < 0.002 and abs(G.wrap(b[2] - a[2])) < 0.002:
+            return                                           # standing still
+        x, y = hz["xy"]
+        for p in G.sweep(a, b, 0.05):
+            gap = G.rect_dist(p, BODY_X, BODY_HALF_W, x, y) - hz["r"]
+            self.min_object_gap = min(self.min_object_gap, gap)
+            over = deck_on and G.rect_dist(p, DECK_X, DECK_HALF_W, x, y) < hz["r"]
+            if (over or gap < OBJECT_TOUCH_M) and hz["name"] not in self.struck:
+                self.struck.append(hz["name"])
+                self.strike = (f"mowed over {hz['name']}" if over else
+                               f"ran into {hz['name']} ({max(gap, 0.0):.2f} m from the body)") + f" at t={self.t:.1f}s"
+                self._log(self.strike.upper())
+
+    def _track(self, name: str, seen: Dict[str, tuple]):
+        """Velocity of a detected object from its last two sightings: (vx, vy), zero when it was not seen before."""
+        prev = self._sightings.get(name)
+        if name not in seen:
+            self._sightings.pop(name, None)
+            return 0.0, 0.0
+        x, y = seen[name]
+        self._sightings[name] = (x, y, self.t)
+        if prev is None or self.t - prev[2] <= 1e-6 or self.t - prev[2] > 1.0:
+            return 0.0, 0.0
+        dt = self.t - prev[2]
+        return (x - prev[0]) / dt, (y - prev[1]) / dt
+
+    def _estop_policy(self, pose, seen: Dict[str, tuple], seg: dict) -> bool:
+        """Automatic emergency braking. True while it holds the base: blades off and a hard stop, from the tick
+        a detected loose object lies in the path ahead, or is rolling into it, until the arm starts on it."""
+        c = self.cfg
+        hz, e = self.hz, self.estop
+        if hz is None or H is None:
+            return False
+        name = hz["name"]
+        vx, vy = self._track(name, seen)
+        if e is None:
+            if seg["kind"] != "drive" or seg.get("tool") != "deck" or name not in seen:
+                return False
+            x, y = seen[name]
+            rng = float(c["estop_range_m"])
+            margin = 0.03 if hz["cleared"] else 0.15
+            inside, gap = H.in_corridor(pose, x, y, hz["r"], rng, margin=margin)
+            rolling_in = False
+            if not inside and math.hypot(vx, vy) > 0.2:      # where is it heading? look 1.5 s along its course
+                for k in range(1, 7):
+                    inside, gap = H.in_corridor(pose, x + vx * 0.25 * k, y + vy * 0.25 * k, hz["r"], rng, margin=margin)
+                    if inside:
+                        rolling_in = True
+                        break
+            if not inside:
+                return False
+            self.estop = {"name": name, "state": "braking", "t": self.t, "pose": pose, "xy": (x, y),
+                          "still_since": self.t, "clear_since": None}
+            self.emergency_stops += 1
+            hz["cleared"] = False
+            self._log(f"EMERGENCY STOP: {name} " + ("rolling into the path " if rolling_in else "")
+                      + f"{max(gap, 0.0):.1f} m ahead")
+            return True
+        state = e["state"]
+        if state == "clearing":
+            return False
+        if state == "failed":
+            if self.t - e["t_fail"] >= 2.0 and self._end is None:
+                self._end = self.hazard_fail or "the object ahead could not be cleared"
+            return True
+        if name in seen:
+            if math.hypot(seen[name][0] - e["xy"][0], seen[name][1] - e["xy"][1]) > 0.01:
+                e["still_since"] = self.t
+            e["xy"] = seen[name]
+        if state == "braking":
+            if self.speed < 0.05 and abs(self.v_cmd) < 1e-3:
+                e["state"], e["t_stand"] = "standing", self.t
+                self.estop_distance_m = round(math.hypot(pose[0] - e["pose"][0], pose[1] - e["pose"][1]), 2)
+                self._log(f"standing still {self.estop_distance_m:.2f} m after the trigger")
+            return True
+        # standing: wait until the object lies still. If it stopped in the path, send the arm; if it came to rest
+        # clear of the path (or rolled on through), carry on.
+        if self.t - e["still_since"] < 0.5 or self.t - e["t_stand"] < float(c["estop_settle_s"]):
+            return True
+        if H.in_corridor(pose, e["xy"][0], e["xy"][1], hz["r"], float(c["estop_range_m"]) + 2.0)[0]:
+            self._plan_clear(pose, e)
+            return True
+        if e["clear_since"] is None:
+            e["clear_since"] = self.t
+        if self.t - e["clear_since"] >= 1.0:
+            self._log(f"{name} came to rest clear of the path: carrying on")
+            self.estop = None
+            return False
+        return True
+
+    def _hazard_failed(self, msg: str) -> None:
+        """The object could not be cleared: say so, stand for two seconds, then end the run there rather than
+        drive over it."""
+        if self.hazard_fail is None:
+            self.hazard_fail = msg
+            self._log(msg)
+        e = self.estop if self.estop is not None else {}
+        e.update({"state": "failed", "t_fail": self.t})
+        e.setdefault("name", self.hz["name"] if self.hz else "object")
+        self.estop = e
+
+    def _plan_clear(self, pose, e: dict) -> None:
+        """Put the moves that clear the object in front of the paused stripe: turn so the object lies on the
+        arm's side, drive up until it is under the tool point, pick it, reverse to where the mower stood, turn
+        back, set it down on the mowed side, stow. Standing too close to turn without touching it, the mower
+        first backs straight off and looks again."""
+        hz = self.hz
+        name = hz["name"]
+        x, y = e["xy"]
+        gap = H.in_corridor(pose, x, y, hz["r"], math.inf)[1]
+        if self.estop_gap_m is None or not e.get("backed"):
+            self.estop_gap_m = round(gap, 2)
+        why, plan, tight = None, None, False
+        if not (getattr(self.sim, "has_arm", False) and getattr(self.sim, "has_tool", False)):
+            why = "the mower has no arm and tool to move it with"
+        elif AP is None:
+            why = "the arm's kinematics (kazam.armposes) are missing"
+        elif hz["attempts"] >= MAX_CLEAR_ATTEMPTS:
+            why = f"it was in the way again after {MAX_CLEAR_ATTEMPTS} tries"
+        else:
+            tool = (TRIM_TOOL[0], -abs(float(self.cfg["ball_tool_lateral_m"])))
+            try:
+                plan = H.sidestep_plan(pose, (x, y), tool_local=tool, r=hz["r"])
+            except Exception as ex:
+                plan = {"feasible": False, "reason": f"{type(ex).__name__}: {ex}"}
+            if not plan.get("feasible"):
+                why, tight = str(plan.get("reason", "no way to bring the tool to it")), True
+            elif not (plan.get("swept_clear", True) and plan.get("spin_clear", True)):
+                why = "the body would touch it on the way there (%.2f m)" % float(plan.get("min_clear_m", 0.0))
+                tight = True
+        if why and tight and not e.get("backed") and gap > OBJECT_TOUCH_M:
+            # too close to swing the arm side round: back straight off to about 1.6 m, then plan again
+            e["backed"] = True
+            back = G.clamp(1.6 - gap, 0.5, 3.0)
+            a = (pose[0], pose[1])
+            b = (a[0] - back * math.cos(pose[2]), a[1] - back * math.sin(pose[2]))
+
+            async def look_again():
+                e["state"], e["t_stand"] = "standing", self.t
+
+            self._log(f"standing {gap:.2f} m short of {name}, too close to turn: backing off {back:.1f} m")
+            self.insert_segments([
+                {"kind": "drive", "a": a, "b": b, "tool": None, "tol": 0.05, "reverse": True,
+                 "name": f"back off from {name}"},
+                {"kind": "task", "run": look_again, "name": f"look at {name} again"}])
+            e["state"] = "clearing"
+            return
+        if why:
+            self._hazard_failed(f"could not clear {name} off the stripe: {why}")
+            return
+        hz["attempts"] += 1
+        self._log(f"standing {gap:.2f} m short of {name}: the arm moves it (turn "
+                  f"{math.degrees(plan['spin_by']):+.0f} deg, {plan['drive_m']:.2f} m forward)")
+        a, b = tuple(plan["back_to"]), tuple(plan["drive_to"])
+        segs = [{"kind": "spin", "yaw": plan["spin_yaw"], "name": f"turn the arm side to {name}"}]
+        if plan["drive_m"] > 0.04:
+            segs.append({"kind": "drive", "a": a, "b": b, "tool": None, "tol": 0.03,
+                         "name": f"bring the tool over {name}"})
+        segs.append({"kind": "task", "run": lambda: self._clear_pick(hz), "name": f"picking up {name}"})
+        if plan["drive_m"] > 0.04:
+            segs.append({"kind": "drive", "a": b, "b": a, "tool": None, "tol": 0.05, "reverse": True,
+                         "name": "reverse to the stripe"})
+        segs.append({"kind": "spin", "yaw": plan["resume_yaw"], "name": "face along the stripe again"})
+        segs.append({"kind": "task", "run": lambda: self._clear_place(hz), "name": f"setting {name} aside"})
+        self.insert_segments(segs)
+        e["state"] = "clearing"
+
+    async def _drop_object(self, hz: dict) -> None:
+        """Let go of the object, wherever the tool is, and note where it ends up."""
+        try:
+            await self.sim.release()
+        except Exception as ex:
+            self._log(f"could not release {hz['name']}: {type(ex).__name__}: {ex}")
+        try:
+            await self.sim.sleep(0.6)
+            px, py, _pz = await self.sim.get_prop(hz["name"])
+            hz["xy"] = (px, py)
+        except Exception as ex:
+            self._log(f"could not find {hz['name']} after letting go: {type(ex).__name__}: {ex}")
+        hz["state"] = "placed"
+
+    async def _clear_pick(self, hz: dict) -> None:
+        """Take the object lying beside the mower: hover over it, come down to 3 cm above its top, grab, lift."""
+        name = hz["name"]
+        holding = False
+        try:
+            x, y, yaw, _ = await self.sim.read_pose()
+            ox, oy = hz["xy"]
+            try:                                             # where it really lies now (it may have rolled on)
+                ox, oy, _oz = await self.sim.get_prop(name)
+                hz["xy"] = (ox, oy)
+            except Exception:
+                pass
+            lx, ly = G.to_local((x, y, yaw), ox, oy)
+            path = AP.ground_pick_path(hz["top"], lateral=ly, forward=lx)
+            self.trim_ready = False
+            await self._arm_path(path[:2])
+            holding = bool(await self.sim.grab())
+            if holding:
+                hz["state"] = "held"
+            await self._arm_path(path[2:])
+            if not holding:
+                raise RuntimeError("the tool did not take hold of it")
+            self._log(f"lifted {name} ({lx:.2f} m ahead of the axle, {-ly:.2f} m to the right)")
+        except Exception as ex:
+            if holding:
+                await self._drop_object(hz)
+            try:
+                await self._arm_path(self._stow_path(False))
+            except Exception:
+                pass
+            self._hazard_failed(f"could not pick {name} up: {ex}")
+
+    def _remaining_bands(self) -> List[tuple]:
+        """The y bands the mower's body still has to drive along: this stripe and the later ones, then the
+        edge-trim pass with the trimmer's strip."""
+        rest = self.plan[self.seg_i:]
+        stripes = [seg["stripe"] for seg in rest if "stripe" in seg]
+        bands = [(STRIPE_Y[k] - BODY_HALF_W, STRIPE_Y[k] + BODY_HALF_W) for k in range(min(stripes), len(STRIPE_Y))] \
+            if stripes else []
+        if any(seg.get("tool") == "trimmer" for seg in rest):
+            bands.append((min(EDGE_Y, TRIM_BASE_Y - BODY_HALF_W), TRIM_BASE_Y + BODY_HALF_W))
+        return bands
+
+    async def _clear_place(self, hz: dict) -> None:
+        """Set the held object down beside the mower, as far out as the arm reaches: on a stripe driven toward
+        -x that is the side already mowed. Then check it is clear of everything still to be mowed."""
+        name = hz["name"]
+        try:
+            release = hz["top"] + AP.GRASP_GAP + 0.02
+            forward = TRIM_TOOL[0]
+            lateral = max(-abs(float(self.cfg["aside_lateral_m"])), AP.side_lateral_limit(release, forward, margin=0.06))
+            path = AP.ground_place_path(release, lateral=lateral, forward=forward, via_transit=False)
+            await self._arm_path(path[:2])
+            await self._drop_object(hz)
+            await self._arm_path(path[2:])
+        except Exception as ex:
+            if hz["state"] == "held":
+                await self._drop_object(hz)
+            self._log(f"arm error while setting {name} aside: {type(ex).__name__}: {ex}")
+            self.arm_error = self.arm_error or f"{type(ex).__name__}: {ex}"
+        try:
+            await self._arm_path(self._stow_path(False))
+        except Exception as ex:
+            self.arm_error = self.arm_error or f"{type(ex).__name__}: {ex}"
+        ox, oy = hz["xy"]
+        if name in self.struck:
+            self._hazard_failed(f"{name} was hit while it was being cleared")
+        elif hz["state"] == "placed" and H.cleared((ox, oy), hz["r"], self._remaining_bands(), margin=0.05):
+            hz["cleared"] = True
+            if name not in self.objects_cleared:
+                self.objects_cleared.append(name)
+            self._log(f"{name} set aside at ({ox:.2f}, {oy:.2f}), clear of everything still to mow")
+            self.estop = None
+        else:
+            self._hazard_failed(f"{name} ended up at ({ox:.2f}, {oy:.2f}), where the mower still has to pass")
+
+    # ---- relocation: the pieces on the roof go to the woods after the mowing ----
+
+    async def _plan_woods(self, pose) -> None:
+        """Called once, when the mowing plan is done: if pieces lie on the roof, add the drive to the woods and
+        the unloading to the plan."""
+        if self._woods_planned:
+            return
+        self._woods_planned = True
+        await self._tray_ledger()
+        if not (self.cfg["relocate"] and R is not None and AP is not None and self.on_tray and self.can_pick()):
+            return
+        if self._end or self.aborted:
+            return
+        try:
+            segs = list(R.woods_route(pose))
+        except Exception as e:
+            self._log(f"no route to the woods ({type(e).__name__}: {e}); the debris stays on the roof")
+            return
+        names = list(self.on_tray)
+        segs.append({"kind": "task", "run": lambda: self._unload(names), "name": "unloading at the woods"})
+        self.plan.extend(segs)
+        self._log(f"taking {', '.join(names)} to the woods")
+
+    async def _unload(self, names: List[str]) -> None:
+        """At the woods: lift each piece off the roof, swing it out to the side at roof-clearing height, lower
+        it onto the woods floor and check where it lies."""
+        x, y, yaw, _ = await self.sim.read_pose()
+        pose = (x, y, yaw)
+        slots, thick = {}, {}
+        for name in names:                                   # where each piece really lies on the roof now
+            slot = self.tray.slot_of(name) if self.tray is not None else None
+            usd = _estate_entry("OBJECT", name) or {}
+            try:
+                px, py, pz = await self.sim.get_prop(name)
+                lx, ly = G.to_local(pose, px, py)
+                if pz >= 0.8 and AP.in_footprint(lx, ly):
+                    slot = (lx, ly)
+                    if usd.get("top_z") is not None and usd.get("rest_z") is not None:
+                        # its top above the roof plane, from where its origin really is
+                        thick[name] = G.clamp(pz + float(usd["top_z"]) - float(usd["rest_z"]) - TRAY[2], 0.0, 0.3)
+            except Exception:
+                pass
+            slots[name] = slot or (TRAY[0], TRAY[1])
+        at_side = False
+        try:
+            steps = R.unload_plan(slots, thick or None, pose)
+            for st in steps:
+                name = st["name"]
+                holding = False
+                try:
+                    await self._arm_path(st["regrab"][:2])
+                    at_side = False
+                    await self._unclamp(name)                # the pad lets go before the tool takes hold
+                    holding = bool(await self.sim.grab())
+                    await self._arm_path(st["regrab"][2:])
+                    if not holding:
+                        self._log(f"could not lift {name} off the roof; it stays there")
+                        continue
+                    self._unloaded.append(name)
+                    await self._arm_path(st["place"][:3])    # out to the side high up, down to hover, to the release
+                    at_side = True
+                    await self.sim.release()
+                    holding = False
+                    await self.sim.sleep(0.6)
+                    px, py, pz = await self.sim.get_prop(name)
+                    await self._arm_path(st["place"][3:])
+                    if pz < 0.8 and R.in_woods(px, py):
+                        self.relocated.append(name)
+                        if self.tray is not None:
+                            self.tray.release(name)
+                        self._log(f"{name} laid in the woods at ({px:.2f}, {py:.2f})")
+                    else:
+                        self.misplaced.append(name)
+                        self._log(f"{name} ended up at ({px:.2f}, {py:.2f}, {pz:.2f}), which is not in the woods")
+                finally:
+                    if holding:                              # a move failed with the piece on the tool: let go first
+                        try:
+                            await self.sim.release()
+                            self._log(f"let go of {name}")
+                        except Exception as e:
+                            self._log(f"could not release {name}: {type(e).__name__}: {e}")
+        finally:
+            self.trim_ready = False
+            stow = [float(j) for j in self.cfg["stow_joints_deg"]]
+            try:
+                await self._arm_path(([AP.side_transit()] if at_side else []) + [AP.roof_transit(), stow])
+            except Exception as e:
+                self._log(f"could not stow the arm after unloading: {type(e).__name__}: {e}")
 
     # ---- control ----
 
     def _drive_ctrl(self, pose, seg, speed):
+        """Follow the line a -> b. A segment may set "tol" (how close to b counts as there; the approach is then
+        slower, for stopping within centimetres) and "reverse" (drive backward along the line, nose toward a)."""
         (ax, ay), (bx, by) = seg["a"], seg["b"]
         L = math.hypot(bx - ax, by - ay)
+        if L < 1e-6:
+            return 0.0, 0.0, True
         ux, uy = (bx - ax) / L, (by - ay) / L
         x, y, yaw = pose
         along = (x - ax) * ux + (y - ay) * uy
         lateral = -(x - ax) * uy + (y - ay) * ux
         remaining = L - along
-        if remaining <= 0.12 or math.hypot(bx - x, by - y) <= 0.12:
+        tol = float(seg.get("tol", 0.12))
+        if remaining <= tol or math.hypot(bx - x, by - y) <= tol:
             return 0.0, 0.0, True
-        herr = G.wrap(math.atan2(uy, ux) - yaw)
+        back = bool(seg.get("reverse"))
+        herr = G.wrap(math.atan2(uy, ux) + (math.pi if back else 0.0) - yaw)
         wmax = float(self.cfg["max_yaw_radps"])
         if abs(herr) > math.radians(12):
             return 0.0, self._spin_rate(herr), False
         w = G.clamp(2.0 * herr - 1.5 * lateral, -wmax, wmax)
-        v = min(speed, 0.1 + math.sqrt(2 * 0.6 * max(remaining - 0.1, 0.0)))
-        return v, w, False
+        if "tol" in seg:
+            v = min(speed, 0.05 + math.sqrt(2 * 0.6 * max(remaining - tol, 0.0)))
+        else:
+            v = min(speed, 0.1 + math.sqrt(2 * 0.6 * max(remaining - 0.1, 0.0)))
+        return (-v if back else v), w, False
 
     def _spin_rate(self, err: float) -> float:
         wmax = float(self.cfg["max_yaw_radps"])
@@ -487,16 +1371,18 @@ class Mission:
             return 0.0, 0.0, True
         return 0.0, self._spin_rate(err), False
 
-    def _ramp(self, v_t: float, w_t: float, dt: float) -> None:
+    def _ramp(self, v_t: float, w_t: float, dt: float, hard: bool = False) -> None:
+        """Move the commanded speeds toward the targets; `hard` is the emergency stop's braking."""
         c = self.cfg
-        up, down = float(c["accel_mps2"]) * dt, float(c["brake_mps2"]) * dt
+        up = float(c["accel_mps2"]) * dt
+        down = float(c["estop_decel_mps2"] if hard else c["brake_mps2"]) * dt
         dv = v_t - self.v_cmd
         if abs(v_t) > abs(self.v_cmd):
             dv = G.clamp(dv, -up, up)
         else:
             dv = G.clamp(dv, -down, down)
         self.v_cmd += dv
-        dw = float(c["yaw_accel_radps2"]) * dt
+        dw = float(c["yaw_accel_radps2"]) * dt * (4.0 if hard else 1.0)
         self.w_cmd += G.clamp(w_t - self.w_cmd, -dw, dw)
 
     async def _show_mark(self, seg: dict) -> None:
@@ -508,7 +1394,7 @@ class Mission:
         else:
             return
         mark = next((m for m in MARKS if m["name"] == name), None)
-        if mark is None or self._marks_off:
+        if mark is None or self._marks_off or self.grass is not None:   # tall grass shows the cut instead
             return
         try:
             await self.sim.set_prop(name, mark["position"], G.yaw_quat(0.0))
@@ -529,7 +1415,7 @@ class Mission:
             self._prop_rr = (self._prop_rr + k + 1) % n
             self._last_prop[plan.name] = key
             try:
-                await self.sim.set_prop(plan.name, [x, y, plan.size[2] / 2 + 0.01], G.yaw_quat(h))
+                await self.sim.set_prop(plan.name, [x, y, prop_rest_z(plan.name, plan.size)], G.yaw_quat(h))
             except Exception as e:
                 self._log(f"set_prop {plan.name} failed: {e}")
             return
@@ -561,10 +1447,11 @@ class Mission:
 
                 # grade the interval that just ended, with the tools as they were
                 self._grade_interval(last_pose, pose, deck_prev, trim_prev)
+                self._grade_hazard(last_pose, pose, deck_prev)
                 self._check_fence(pose)
                 # turning on the spot swings the corners at over 2 m/s, so it counts as moving
                 moving = self.speed > MOVE_THRESHOLD_MPS or abs(self.yaw_rate) > 0.1
-                true_pos = actor_positions(self.actor_plans, self.t, pose, seg.get("stripe"), self.speed, moving)
+                true_pos = actor_positions(self.actor_plans, self.t, pose, self._actor_stripe(seg), self.speed, moving)
                 living = {n: (p[0], p[1]) for n, p in true_pos.items()}
                 self.safety.check(self.t, pose, self.speed, deck_prev, self.head_pos(pose), trim_prev, living, moving)
                 if self.t > limit:
@@ -574,32 +1461,41 @@ class Mission:
                 if self.aborted:
                     self._log(self.aborted)
                     break
+                if self._end:
+                    self._log("the run ends here")
+                    break
 
-                # perceive and decide
+                # the world's own events, then perceive and decide
+                await self._tick_ball(pose, seg)
                 things = dict(living)
                 things.update({d["name"]: (d["x"], d["y"]) for d in self.debris})
+                things.update(self._hazard_things())
                 seen = self.perception.update(self.t, pose, things)
                 seen_living = {n: v for n, v in seen.items() if n in living}
                 hold = self.living_policy(seen_living, pose)
 
                 if self._arm_task is not None and self._arm_task.done():
                     self._reap_arm()
-                tool = seg.get("tool")
+                estop = self._estop_policy(pose, seen, seg)
+                seg = self.plan[self.seg_i]          # the emergency stop may have put the clearing moves in front
+                kind, tool = seg["kind"], seg.get("tool")
                 speed = {"deck": float(c["mow_mps"]), "trimmer": float(c["trim_mps"])}.get(tool, float(c["transit_mps"]))
                 deck_ok, pick_hold = True, False
-                if tool == "deck":
+                if tool == "deck" and not estop:
                     deck_ok, cap, pick_hold = await self.handle_debris(pose, seen)
                     if cap is not None:
                         speed = min(speed, cap)
 
-                if seg["kind"] == "arm":
-                    # start the move once, stand still while it runs, go on when it is done
-                    if self._arm_seg != self.seg_i and self._arm_task is None:
-                        self._arm_seg = self.seg_i
-                        if getattr(self.sim, "has_arm", False):
+                if kind in ("arm", "task"):
+                    # start the move (or the task) once, stand still while it runs, go on when it is done
+                    if self._arm_seg is not seg and self._arm_task is None and not estop:
+                        self._arm_seg = seg
+                        if kind == "task":
+                            self._start_arm(seg["run"](), seg["name"])
+                        elif getattr(self.sim, "has_arm", False):
                             self._start_arm(self._arm_to(seg["pose"]), seg["name"])
-                    v_t, w_t, done = 0.0, 0.0, self._arm_task is None
-                elif seg["kind"] == "drive":
+                    v_t, w_t, done = 0.0, 0.0, self._arm_task is None and self._arm_seg is seg
+                elif kind == "drive":
                     v_t, w_t, done = self._drive_ctrl(pose, seg, speed)
                 else:
                     v_t, w_t, done = self._spin_ctrl(yaw, seg)
@@ -607,24 +1503,32 @@ class Mission:
                 arm_busy = self._arm_task is not None
                 if arm_busy or pick_hold:
                     v_t = w_t = 0.0
-                    done = done and seg["kind"] == "arm" and not arm_busy
-                if hold:
+                    done = done and kind in ("arm", "task") and not arm_busy
+                if estop:
+                    v_t = w_t = 0.0
+                    done = False
+                    self.phase = self.hazard_phase()
+                elif hold:
                     v_t = w_t = 0.0
                     done = False
                     self.wait_s += dt
                     self.phase = f"waiting for {self.waiting_for}"
                 else:
                     self.phase = self._arm_label if arm_busy else seg["name"]
-                self.blades_on = tool == "deck" and not hold and deck_ok and not done and not arm_busy and not pick_hold
+                self.blades_on = (tool == "deck" and not hold and not estop and deck_ok and not done and not arm_busy
+                                  and not pick_hold)
                 self.trimmer_on = tool == "trimmer" and self.trim_ready and not hold and not done and not arm_busy
                 if done:
                     self.seg_i += 1
                     self._log(f"done: {seg['name']}")
                     await self._show_mark(seg)
+                    if self.seg_i >= len(self.plan):
+                        await self._plan_woods(pose)         # pieces on the roof: the plan grows a trip to the woods
 
-                self._ramp(v_t, w_t, dt)
+                self._ramp(v_t, w_t, dt, hard=estop)
                 await self.sim.drive(self.v_cmd, self.w_cmd)
                 await self._move_one_actor(true_pos)
+                self._pump_grass()
                 if self.observer is not None:
                     try:
                         self.observer(self.state())
@@ -633,6 +1537,7 @@ class Mission:
 
                 deck_prev, trim_prev = self.blades_on, self.trimmer_on
                 last_pose, last_t = pose, self.t
+                self._slow_tick = self.sim.now() > next_wall + 1.5 * tick   # the simulator is not keeping up
                 next_wall = max(next_wall + tick, self.sim.now())       # never try to catch up after a slow tick
                 await self.sim.sleep(max(0.0, next_wall - self.sim.now()))
                 await asyncio.sleep(0)                                  # let a running arm task take its turn
@@ -653,8 +1558,25 @@ class Mission:
                     await task
                 except BaseException:
                     pass
-        self.lost = await self._check_tray()
+            if sys.exc_info()[0] is not None and self._grass_task is not None:   # going down: drop the batch
+                self._grass_task.cancel()
+        await self._finish_grass()
+        await self._tray_ledger()
+        await self._find_ball()
         return self.result(timed_out)
+
+    async def _find_ball(self) -> None:
+        """Where the ball lies at the end, for the result."""
+        self.ball_final = None
+        hz = self.hz
+        if hz is None or hz["state"] == "parked":
+            return
+        self.ball_final = [round(v, 2) for v in hz["xy"]] if hz["xy"] is not None else None
+        try:
+            x, y, _z = await self.sim.get_prop(hz["name"])
+            self.ball_final = [round(x, 2), round(y, 2)]
+        except Exception:
+            pass
 
     def result(self, timed_out: bool) -> dict:
         c = self.cfg
@@ -679,7 +1601,18 @@ class Mission:
             "debris_mowed_over": len(self.debris_mowed),
             "debris_deck_raises": self.debris_raises,
             "debris_collected": [n for n in self.collected if n not in self.lost],
-            "debris_fell_off_tray": list(self.lost),
+            "debris_fell_off_tray": [n for n in self.lost if n not in self.misplaced],
+            "debris_on_tray": list(self.on_tray),
+            "relocated_to_woods": list(self.relocated),
+            "debris_misplaced": list(self.misplaced),
+            "emergency_stops": self.emergency_stops,
+            "estop_gap_m": self.estop_gap_m,
+            "estop_distance_m": self.estop_distance_m,
+            "objects_cleared": list(self.objects_cleared),
+            "objects_struck": list(self.struck),
+            "min_object_gap_moving_m": r(self.min_object_gap),
+            "ball": self.hazard_phase(),
+            "ball_final": self.ball_final,
             "pickup_attempts": self.pick_attempts,
             "pickup_failures": list(self.pick_failures),
             "detected": sorted(self.perception.ever),
@@ -693,19 +1626,38 @@ class Mission:
         }
         if self.arm_error:
             metrics["arm_error"] = self.arm_error
+        g = self._grass_stats()
+        metrics["grass"] = bool(self.grass is not None and self.grass_error is None)
+        metrics["grass_tiles_total"] = int(g.get("tiles_total", 0))
+        metrics["grass_tiles_cut"] = int(g.get("tiles_cut_ever", 0))
+        metrics["grass_mean_height_end"] = g.get("mean_height")
+        if self.grass_error:
+            metrics["grass_error"] = self.grass_error
         stab = stability.report(c["vehicle_mass_kg"], c["arm_mass_kg"], c["arm_payload_kg"], c["stability_slope_deg"],
                                 c["stability_brake_g"], c["min_stability_factor"])
         metrics["stability"] = stab
+        fell = [n for n in self.lost if n not in self.misplaced]
+        if self.debris_mowed:
+            debris_msg = f"mowed over debris: {', '.join(sorted(self.debris_mowed))}"
+        elif fell:
+            debris_msg = f"debris fell off the roof tray: {', '.join(fell)}"
+        else:
+            debris_msg = f"debris was set down outside the woods: {', '.join(self.misplaced)}"
+        if self.struck:
+            hazard_msg = f"hazard: the mower {self.strike}"
+        else:
+            hazard_msg = (f"hazard: {self.hazard_fail}; the run ended there, at {self.seg_i}/{len(self.plan)} "
+                          "segments, rather than drive over it")
+        # Listed in the order they are reported: the summary of a failed run names the first one that failed.
         checks = [
             ("stopped", not self.aborted, f"{self.aborted} at {self.seg_i}/{len(self.plan)} segments"),
             ("time", not timed_out and self.t <= float(c["time_limit_s"]),
              f"did not finish within {float(c['time_limit_s']):.0f} s (stopped at {self.seg_i}/{len(self.plan)} segments)"),
+            ("safety", s.ok, f"safety: {s.first_violation}"),
+            ("hazard", not self.struck and not self.hazard_fail, hazard_msg),
             ("coverage", cov >= float(c["min_coverage"]),
              f"coverage {cov:.1%} is below {float(c['min_coverage']):.0%}"),
-            ("safety", s.ok, f"safety: {s.first_violation}"),
-            ("debris", not self.debris_mowed and not self.lost,
-             (f"mowed over debris: {', '.join(sorted(self.debris_mowed))}" if self.debris_mowed
-              else f"debris fell off the roof tray: {', '.join(self.lost)}")),
+            ("debris", not self.debris_mowed and not self.lost, debris_msg),
             ("edge_trim", edge >= float(c["min_edge_trim"]),
              f"edge trim {edge:.1%} is below {float(c['min_edge_trim']):.0%}"),
             ("geofence", self.fence_excursions == 0, f"left the lawn {self.fence_excursions} time(s)"),
@@ -719,8 +1671,13 @@ class Mission:
             mc = metrics["min_clearance_moving_m"]
             summary = (f"PASS: mowed {cov:.1%}, trimmed {edge:.0%} of the edge, stopped {self.stops} time(s) for "
                        f"people/animals (min clearance while moving {mc if mc is not None else '-'} m), "
-                       f"arm collected {len(self.collected) - len(self.lost)} piece(s) of debris, tip-over safety factor "
-                       f"{stab['worst_safety_factor']}.")
+                       f"arm collected {len(self.collected) - len(self.lost)} piece(s) of debris")
+            if self.relocated:
+                summary += f" and laid {len(self.relocated)} in the woods"
+            if self.emergency_stops:
+                summary += (f", {self.emergency_stops} emergency stop(s) {self.estop_gap_m} m short of "
+                            f"{', '.join(self.objects_cleared) or 'an object'} which the arm set aside")
+            summary += f", tip-over safety factor {stab['worst_safety_factor']}."
             return {"passed": True, "summary": summary, "metrics": metrics}
         first = next(msg for name, ok, msg in checks if not ok)
         return {"passed": False, "summary": f"FAIL: {first}", "metrics": metrics}

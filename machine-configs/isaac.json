@@ -20,6 +20,12 @@
       "package": "6d6c7293-bc67-43e4-9c8b-31c76aac27d3/kazam-mower-urdf",
       "type": "archive",
       "version": "0.0.1"
+    },
+    {
+      "name": "kazam-estate-assets",
+      "package": "6d6c7293-bc67-43e4-9c8b-31c76aac27d3/kazam-estate-assets",
+      "type": "archive",
+      "version": "0.0.2"
     }
   ],
   "components": [
@@ -33,343 +39,109 @@
         "real_time": true,
         "camera_idle_sec": 2,
         "world_state_store": "world-state",
-        "dome_light": true,
+        "boot_timeout_sec": 900,
+        "dome_light": false,
+        "lighting": {
+          "lights": []
+        },
         "props": [
-          {
-            "name": "lawn",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              20.5,
-              8.59,
-              0.004
-            ],
-            "position": [
-              6.75,
-              -2.6950000000000003,
-              0.002
-            ],
-            "color": [
-              0.22,
-              0.48,
-              0.16
-            ],
-            "world_state": false
-          },
-          {
-            "name": "sidewalk",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              20.5,
-              1.6,
-              0.02
-            ],
-            "position": [
-              6.75,
-              -7.79,
-              0.01
-            ],
-            "color": [
-              0.72,
-              0.71,
-              0.68
-            ],
-            "world_state": false
-          },
-          {
-            "name": "planter",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              5.0,
-              0.8,
-              0.6
-            ],
-            "position": [
-              6.6,
-              3.4,
-              0.3
-            ],
-            "color": [
-              0.45,
-              0.3,
-              0.2
-            ],
-            "world_state": false
-          },
-          {
-            "name": "hedge",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              4.8,
-              0.6,
-              0.5
-            ],
-            "position": [
-              6.6,
-              3.4,
-              0.85
-            ],
-            "color": [
-              0.12,
-              0.36,
-              0.14
-            ],
-            "world_state": false
-          },
-          {
-            "name": "bench",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              1.6,
-              0.45,
-              0.5
-            ],
-            "position": [
-              9.0,
-              -8.09,
-              0.25
-            ],
-            "color": [
-              0.4,
-              0.26,
-              0.15
-            ],
-            "world_state": false
-          },
-          {
-            "name": "mowed_0",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              12.0,
-              1.93,
-              0.004
-            ],
-            "position": [
-              6.6,
-              0.025,
-              -1.0
-            ],
-            "color": [
-              0.47,
-              0.74,
-              0.3
-            ],
-            "world_state": false
-          },
-          {
-            "name": "mowed_1",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              12.0,
-              1.88,
-              0.004
-            ],
-            "position": [
-              6.6,
-              -1.88,
-              -1.0
-            ],
-            "color": [
-              0.33,
-              0.62,
-              0.22
-            ],
-            "world_state": false
-          },
-          {
-            "name": "mowed_2",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              12.0,
-              1.88,
-              0.004
-            ],
-            "position": [
-              6.6,
-              -3.76,
-              -1.0
-            ],
-            "color": [
-              0.47,
-              0.74,
-              0.3
-            ],
-            "world_state": false
-          },
-          {
-            "name": "mowed_3",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              12.0,
-              1.93,
-              0.004
-            ],
-            "position": [
-              6.6,
-              -5.665,
-              -1.0
-            ],
-            "color": [
-              0.33,
-              0.62,
-              0.22
-            ],
-            "world_state": false
-          },
-          {
-            "name": "trimmed_edge",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              12.0,
-              0.36,
-              0.004
-            ],
-            "position": [
-              6.6,
-              -6.81,
-              -1.0
-            ],
-            "color": [
-              0.4,
-              0.68,
-              0.26
-            ],
-            "world_state": false
-          },
-          {
-            "name": "kid_1",
-            "type": "cube",
-            "size": 1,
-            "scale": [
-              0.3,
-              0.38,
-              1.1
-            ],
-            "mass": 25.0,
-            "color": [
-              0.9,
-              0.15,
-              0.15
-            ],
-            "position": [
-              -2.5,
-              2.6,
-              0.56
-            ],
-            "static_friction": 1.0,
-            "dynamic_friction": 1.0
-          },
-          {
-            "name": "kid_2",
-            "type": "cube",
-            "size": 1,
-            "scale": [
-              0.3,
-              0.38,
-              1.25
-            ],
-            "mass": 25.0,
-            "color": [
-              0.15,
-              0.35,
-              0.9
-            ],
-            "position": [
-              -2.5,
-              3.4,
-              0.635
-            ],
-            "static_friction": 1.0,
-            "dynamic_friction": 1.0
-          },
-          {
-            "name": "dog_1",
-            "type": "cube",
-            "size": 1,
-            "scale": [
-              0.75,
-              0.28,
-              0.5
-            ],
-            "mass": 25.0,
-            "color": [
-              0.8,
-              0.6,
-              0.25
-            ],
-            "position": [
-              17.5,
-              4.5,
-              0.26
-            ],
-            "static_friction": 1.0,
-            "dynamic_friction": 1.0
-          },
-          {
-            "name": "stick_1",
-            "type": "cube",
-            "size": 1,
-            "scale": [
-              0.5,
-              0.08,
-              0.025
-            ],
-            "mass": 0.3,
-            "color": [
-              0.4,
-              0.26,
-              0.13
-            ],
-            "position": [
-              -3.1,
-              1.2,
-              0.0225
-            ],
-            "static_friction": 1.0,
-            "dynamic_friction": 1.0
-          },
-          {
-            "name": "stone_1",
-            "type": "cube",
-            "size": 1,
-            "scale": [
-              0.18,
-              0.15,
-              0.025
-            ],
-            "mass": 0.8,
-            "color": [
-              0.55,
-              0.55,
-              0.55
-            ],
-            "position": [
-              -3.1,
-              1.5,
-              0.0225
-            ],
-            "static_friction": 1.0,
-            "dynamic_friction": 1.0
-          }
+          {"name": "estate", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/estate.usda", "position": [0.0, 0.0, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_0_0", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [1.0, 0.025, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_0_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [1.8, 0.025, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_0_2", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [2.6, 0.025, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_0_3", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [3.4, 0.025, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_0_4", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [4.2, 0.025, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_0_5", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [5.0, 0.025, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_0_6", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [5.8, 0.025, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_0_7", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [6.6, 0.025, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_0_8", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [7.4, 0.025, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_0_9", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [8.2, 0.025, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_0_10", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [9.0, 0.025, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_0_11", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [9.8, 0.025, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_0_12", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [10.6, 0.025, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_0_13", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [11.4, 0.025, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_0_14", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [12.2, 0.025, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_1_0", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [1.0, -1.88, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_1_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [1.8, -1.88, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_1_2", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [2.6, -1.88, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_1_3", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [3.4, -1.88, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_1_4", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [4.2, -1.88, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_1_5", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [5.0, -1.88, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_1_6", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [5.8, -1.88, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_1_7", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [6.6, -1.88, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_1_8", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [7.4, -1.88, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_1_9", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [8.2, -1.88, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_1_10", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [9.0, -1.88, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_1_11", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [9.8, -1.88, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_1_12", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [10.6, -1.88, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_1_13", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [11.4, -1.88, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_1_14", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [12.2, -1.88, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_2_0", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [1.0, -3.76, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_2_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [1.8, -3.76, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_2_2", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [2.6, -3.76, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_2_3", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [3.4, -3.76, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_2_4", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [4.2, -3.76, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_2_5", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [5.0, -3.76, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_2_6", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [5.8, -3.76, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_2_7", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [6.6, -3.76, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_2_8", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [7.4, -3.76, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_2_9", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [8.2, -3.76, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_2_10", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [9.0, -3.76, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_2_11", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [9.8, -3.76, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_2_12", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [10.6, -3.76, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_2_13", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [11.4, -3.76, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_2_14", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [12.2, -3.76, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_3_0", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [1.0, -5.665, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_3_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [1.8, -5.665, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_3_2", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [2.6, -5.665, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_3_3", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [3.4, -5.665, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_3_4", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [4.2, -5.665, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_3_5", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [5.0, -5.665, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_3_6", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [5.8, -5.665, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_3_7", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [6.6, -5.665, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_3_8", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [7.4, -5.665, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_3_9", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [8.2, -5.665, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_3_10", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [9.0, -5.665, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_3_11", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [9.8, -5.665, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_3_12", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_a.usda", "position": [10.6, -5.665, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "g_3_13", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_b.usda", "position": [11.4, -5.665, 0.0], "fixed": true, "world_state": false},
+          {"name": "g_3_14", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_block_c.usda", "position": [12.2, -5.665, 0.0], "orientation_wxyz": [0.0, 0.0, 0.0, 1.0], "fixed": true, "world_state": false},
+          {"name": "ge_0", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [0.8, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [1.2, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_2", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [1.6, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_3", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [2.0, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_4", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [2.4, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_5", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [2.8, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_6", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [3.2, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_7", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [3.6, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_8", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [4.0, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_9", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [4.4, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_10", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [4.8, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_11", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [5.2, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_12", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [5.6, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_13", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [6.0, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_14", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [6.4, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_15", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [6.8, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_16", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [7.2, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_17", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [7.6, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_18", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [8.0, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_19", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [8.4, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_20", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [8.8, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_21", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [9.2, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_22", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [9.6, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_23", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [10.0, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_24", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [10.4, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_25", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [10.8, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_26", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [11.2, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_27", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [11.6, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_28", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [12.0, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "ge_29", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/grass_edge.usda", "position": [12.4, -6.81, 0.0], "fixed": true, "world_state": false},
+          {"name": "kid_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/kid_a.usda", "position": [-2.5, 2.6, 0.0], "fixed": true, "world_state": true, "collider": {"type": "box", "size": [0.3, 0.38, 1.1], "center": [0.0, 0.0, 0.55]}},
+          {"name": "kid_2", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/kid_b.usda", "position": [-2.5, 3.4, 0.0], "fixed": true, "world_state": true, "collider": {"type": "box", "size": [0.3, 0.38, 1.25], "center": [0.0, 0.0, 0.625]}},
+          {"name": "dog_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/dog.usda", "position": [17.5, 4.5, 0.0], "fixed": true, "world_state": true, "collider": {"type": "box", "size": [0.75, 0.28, 0.5], "center": [0.0, 0.0, 0.25]}},
+          {"name": "ball_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/ball.usda", "position": [-3.1, 0.8, 0.12], "world_state": true, "collider": {"type": "sphere", "radius": 0.11}},
+          {"name": "stick_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/stick.usda", "position": [-3.1, 1.2, 0.03], "world_state": true, "collider": {"type": "box", "size": [0.55, 0.07, 0.04]}},
+          {"name": "stone_1", "type": "usd", "usd_path": "${packages.archive.kazam-estate-assets}/stone.usda", "position": [-3.1, 1.5, 0.055], "world_state": true, "collider": {"type": "box", "size": [0.18, 0.14, 0.09]}}
         ]
       }
     },
@@ -500,20 +272,76 @@
       "frame": {
         "parent": "world",
         "translation": {
-          "x": -4000,
-          "y": -17000,
-          "z": 11000
+          "x": -7500,
+          "y": -20500,
+          "z": 12500
+        }
+      },
+      "attributes": {
+        "world": "sim-world",
+        "target": [
+          6.5,
+          3.0,
+          1.5
+        ],
+        "width": 1280,
+        "height": 720,
+        "fov_deg": 72.0
+      }
+    },
+    {
+      "name": "chase-cam",
+      "api": "rdk:component:camera",
+      "model": "viam-labs:isaac-sim:camera",
+      "depends_on": [
+        "mower-joints"
+      ],
+      "frame": {
+        "parent": "mower-joints",
+        "translation": {
+          "x": -5500,
+          "y": 0,
+          "z": 3200
+        },
+        "orientation": {
+          "type": "ov_degrees",
+          "value": {
+            "x": 0.9337,
+            "y": 0,
+            "z": -0.358,
+            "th": -90
+          }
+        }
+      },
+      "attributes": {
+        "world": "sim-world",
+        "parent_prim": "/World/mower/base_link",
+        "width": 960,
+        "height": 540
+      }
+    },
+    {
+      "name": "hero-cam",
+      "api": "rdk:component:camera",
+      "model": "viam-labs:isaac-sim:camera",
+      "frame": {
+        "parent": "world",
+        "translation": {
+          "x": -2600,
+          "y": -9600,
+          "z": 1350
         }
       },
       "attributes": {
         "world": "sim-world",
         "target": [
           7.0,
-          -2.2,
-          0.3
+          6.0,
+          2.6
         ],
         "width": 1280,
-        "height": 720
+        "height": 720,
+        "fov_deg": 75.0
       }
     },
     {
@@ -582,6 +410,114 @@
         "reach_m": 0.13,
         "max_payload_kg": 5.0
       }
+    },
+    {
+      "name": "trimmer-head",
+      "api": "rdk:component:gripper",
+      "model": "viam-labs:isaac-sim:gripper",
+      "depends_on": [
+        "trim-arm",
+        "trim-tool"
+      ],
+      "frame": {
+        "parent": "trim-arm",
+        "translation": {
+          "x": 130,
+          "y": 0,
+          "z": 210
+        }
+      },
+      "attributes": {
+        "world": "sim-world",
+        "arm": "trim-arm",
+        "asset": "suction",
+        "suction_backend": "weld",
+        "local_position": [
+          0.13,
+          0.0,
+          0.17
+        ],
+        "cup_height_m": 0.04,
+        "cup_radius_m": 0.11,
+        "local_orientation_rpy_deg": [
+          0,
+          0,
+          0
+        ],
+        "reach_m": 0.0
+      }
+    },
+    {
+      "name": "tray-clamp-1",
+      "api": "rdk:component:gripper",
+      "model": "viam-labs:isaac-sim:gripper",
+      "depends_on": [
+        "mower-joints"
+      ],
+      "attributes": {
+        "world": "sim-world",
+        "arm": "mower-joints",
+        "asset": "suction",
+        "suction_backend": "weld",
+        "parent_prim": "/World/mower/base_link",
+        "local_position": [
+          0.05,
+          0.0,
+          1.355
+        ],
+        "cup_height_m": 0.02,
+        "cup_radius_m": 0.03,
+        "reach_m": 0.12,
+        "max_payload_kg": 5.0
+      }
+    },
+    {
+      "name": "tray-clamp-2",
+      "api": "rdk:component:gripper",
+      "model": "viam-labs:isaac-sim:gripper",
+      "depends_on": [
+        "mower-joints"
+      ],
+      "attributes": {
+        "world": "sim-world",
+        "arm": "mower-joints",
+        "asset": "suction",
+        "suction_backend": "weld",
+        "parent_prim": "/World/mower/base_link",
+        "local_position": [
+          0.05,
+          0.24,
+          1.355
+        ],
+        "cup_height_m": 0.02,
+        "cup_radius_m": 0.03,
+        "reach_m": 0.12,
+        "max_payload_kg": 5.0
+      }
+    },
+    {
+      "name": "tray-clamp-3",
+      "api": "rdk:component:gripper",
+      "model": "viam-labs:isaac-sim:gripper",
+      "depends_on": [
+        "mower-joints"
+      ],
+      "attributes": {
+        "world": "sim-world",
+        "arm": "mower-joints",
+        "asset": "suction",
+        "suction_backend": "weld",
+        "parent_prim": "/World/mower/base_link",
+        "local_position": [
+          0.05,
+          -0.24,
+          1.355
+        ],
+        "cup_height_m": 0.02,
+        "cup_radius_m": 0.03,
+        "reach_m": 0.12,
+        "max_payload_kg": 5.0
+      }
     }
   ],
   "services": [
@@ -599,7 +535,12 @@
         "base": "mower-base",
         "odometry": "odometry",
         "arm": "trim-arm",
-        "tool": "trim-tool"
+        "tool": "trim-tool",
+        "tray_clamps": [
+          "tray-clamp-1",
+          "tray-clamp-2",
+          "tray-clamp-3"
+        ]
       }
     }
   ],

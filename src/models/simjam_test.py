@@ -1,19 +1,33 @@
-"""The simjam-test service: an autonomous lawn mower test in Isaac Sim.
+"""The simjam-test service: an autonomous estate lawn mower test in Isaac Sim.
 
-`run` mows four stripes, stops (blades off) for children and a dog crossing the
-lawn, picks debris up with the roof arm (or raises the deck over it), then trims
-the lawn edge. It passes only if coverage, safety, debris, edge trim, geofence
-and time all hold.
+`run` mows four stripes of tall grass (the grass props sink as the deck passes and grow back), stops with its
+blades off for children and a dog crossing the lawn, makes an emergency stop for a soccer ball that rolls into
+its path and has the roof arm set the ball aside, picks sticks and stones up into the roof tray (or raises the
+deck over them), trims the lawn edge along the sidewalk with the trimmer on the same arm, then drives to the
+woods and unloads the tray there. It passes only if safety, hazard, coverage, debris, edge trim, geofence,
+stability and time all hold.
 
     {"command": "reset"}                         -> {"reset": true, "seed": ..., "debris": [...]}
     {"command": "reset", "seed": 7}              -> the same scene every time for seed 7
     {"command": "run"}                           -> {"passed": bool, "summary": "<one line>", "metrics": {...}}
     {"command": "run", "seed": 3, "perception": false}   -> failure injection (see list_scenarios)
+    {"command": "run", "ball": false, "relocate": false, "grass": false}   -> the mowing alone
+    {"command": "run", "estop_range_m": 0.3}     -> brakes too late for the ball: fails on hazard
+    {"command": "run", "regrow_s": 30}           -> the grass grows back within the run
     {"command": "run", "wait": false}            -> starts the run and returns at once; poll status for the result
-    {"command": "status"}                        -> the last result, or {"running": true, ...} during a run
+    {"command": "status"}                        -> the last result, or {"running": true, "phase", "progress"}
+                                                    (progress has the grass cut so far and the ball's state)
     {"command": "stop"}                          -> ends a run in progress (it is graded as failed)
+    {"command": "grow", "seconds": 120}          -> fast-forwards the grass regrowth and moves the tiles;
+                                                    returns the new mean height (1 = fully grown)
     {"command": "list_scenarios"}                -> run options and what each proves
     {"command": "vla_status"} / {"command": "vla_observe", "images": false}
+
+Attributes beyond the mission's settings: world, base, odometry (required); arm, tool, motion; tray_clamps (the
+roof-tray vacuum pads, one gripper per tray slot) and tray_clamp_mode ("slots": the mission closes the pad under
+each piece it lays down and opens it before the arm takes that piece again; "auto": kazam.trayclamp's rule, pads
+closed whenever the tool is empty); tool_usd / tool_prim (a physics-free USD of the two-in-one tool to reference
+under the arm's wrist link after a reset).
 """
 
 import asyncio
@@ -41,8 +55,9 @@ from viam.utils import ValueTypes, struct_to_dict
 
 from kazam import scene
 from kazam.mission import DEFAULTS as MISSION_DEFAULTS
-from kazam.mission import SCENARIOS, Mission, reset_scene
+from kazam.mission import SCENARIOS, Mission, flush_grass, make_grass, reset_scene
 from kazam.vla import DEFAULT_VLA, VlaRunner
+from kazam.trayclamp import ClampedSim
 
 LOGGER = getLogger(__name__)
 
@@ -55,6 +70,10 @@ DEFAULTS = {
     "motion": "builtin",
     "default_seed": 1,
     "vla": DEFAULT_VLA,
+    "tray_clamps": [],
+    "tray_clamp_mode": "slots",
+    "tool_usd": "",
+    "tool_prim": "/World/mower/trim_arm/wrist_3_link/two_in_one",
     **MISSION_DEFAULTS,
 }
 
@@ -129,11 +148,14 @@ class ViamSim:
     """The mission's Sim interface on the real resources."""
 
     def __init__(self, base: Base, odo: MovementSensor, world: GenericComponent, arm: Optional[Arm],
-                 tool: Optional[Gripper] = None, motion: Optional[Motion] = None, tool_frame: str = ""):
+                 tool: Optional[Gripper] = None, motion: Optional[Motion] = None, tool_frame: str = "",
+                 pads: Sequence = (), arm_frame: str = ""):
         self.base, self.odo, self.world, self.arm, self.tool = base, odo, world, arm, tool
-        self.motion, self.tool_frame = motion, tool_frame
+        self.motion, self.tool_frame, self.arm_frame = motion, tool_frame, arm_frame
         self.has_arm = arm is not None
         self.has_tool = arm is not None and tool is not None
+        self.pads = list(pads) if self.has_tool else []      # the roof-tray vacuum pads, in slot order
+        self.clamps = len(self.pads)
 
     def now(self) -> float:
         return time.monotonic()
@@ -159,7 +181,33 @@ class ViamSim:
                                      "orientation_wxyz": [float(v) for v in orientation_wxyz]})
 
     async def world_reset(self) -> None:
+        for pad in self.pads:                                # nothing rides on the roof into a fresh scene
+            try:
+                await pad.open()
+            except Exception as e:
+                LOGGER.warning("tray pad would not open before the reset: %s", e)
         await self.world.do_command({"command": "reset"})
+
+    async def park_props(self, moves) -> None:
+        """Every listed prop back at its configured pose, in one simulator call (one frame for all of them).
+        moves: [(name, position, yaw)]; only the names are sent."""
+        await self.world.do_command({"command": "park_props", "props": [str(m[0]) for m in moves]})
+
+    async def clamp(self, i: int) -> bool:
+        """Roof pad i takes hold of the piece lying on tray slot i."""
+        return bool(await self.pads[i].grab())
+
+    async def unclamp(self, i: int) -> None:
+        await self.pads[i].open()
+
+    async def attach_tool(self, usd_path: str, prim_path: str) -> dict:
+        """Reference a physics-free USD under the arm's wrist link (the world's add_usd takes a world position:
+        the wrist's own, so the tool sits at the link's origin)."""
+        pif = await self.motion.get_pose(component_name=self.arm_frame, destination_frame="world")
+        reply = await self.world.do_command({
+            "command": "add_usd", "usd_path": usd_path, "prim_path": prim_path, "world_state": False,
+            "position": [pif.pose.x / 1000.0, pif.pose.y / 1000.0, pif.pose.z / 1000.0]})
+        return dict(reply or {})
 
     async def move_arm(self, joints_deg) -> None:
         await self.arm.move_to_joint_positions(JointPositions(values=list(joints_deg)))
@@ -193,6 +241,10 @@ class SimJamTest(Generic, EasyResource):
     last_result: Optional[dict] = None
     last_reset: Optional[dict] = None
     needs_reset: bool = True
+    # The tall grass: one field for the life of the service, so a reset knows which tiles the last run cut.
+    grass: Optional[object] = None
+    grass_checked: bool = False
+    tool_attached: bool = False
     lock: asyncio.Lock
     background: Optional[asyncio.Future] = None
     starting: bool = False
@@ -217,6 +269,7 @@ class SimJamTest(Generic, EasyResource):
         required = [str(a["world"]), str(a["base"]), str(a["odometry"])]
         optional = [str(a[k]) for k in ("arm", "tool", "motion") if a.get(k)]
         optional += [str(c) for c in a["vla"].get("cameras") or []]
+        optional += [str(c) for c in a.get("tray_clamps") or []]      # vacuum pads in the roof tray
         return required, optional
 
     def reconfigure(self, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]) -> None:
@@ -233,7 +286,20 @@ class SimJamTest(Generic, EasyResource):
                 cams[str(name)] = cam
         motion = dependencies.get(Motion.get_resource_name(str(self.cfg["motion"]))) if self.cfg.get("motion") else None
         tool_frame = str(self.cfg["tool"]) if tool is not None else (str(self.cfg["arm"]) if arm is not None else "")
-        self.sim = ViamSim(base, odo, world, arm, tool, motion, tool_frame)
+        arm_frame = str(self.cfg["arm"]) if arm is not None else ""
+        # Vacuum pads in the roof tray hold what the arm lays on them while the mower drives. By default the
+        # mission works each pad by its slot (it keeps them closed while the arm carries the ball about);
+        # tray_clamp_mode "auto" hands them to kazam.trayclamp instead (closed whenever the tool is empty).
+        pads = [dependencies.get(Gripper.get_resource_name(str(n))) for n in self.cfg.get("tray_clamps") or []]
+        auto = str(self.cfg.get("tray_clamp_mode", "slots")).strip().lower() == "auto"
+        if auto or any(p is None for p in pads):             # slot order matters: a missing pad means no slots
+            pads_by_slot, pads = [], [p for p in pads if p is not None]
+        else:
+            pads_by_slot = pads
+        self.sim = ViamSim(base, odo, world, arm, tool, motion, tool_frame, pads=pads_by_slot, arm_frame=arm_frame)
+        if pads and not pads_by_slot and tool is not None:
+            self.sim = ClampedSim(self.sim, pads, log=LOGGER.warning)
+        self.tool_attached = False
         self.vla = VlaRunner(self.cfg["vla"], cams)
         self.needs_reset = True
 
@@ -266,12 +332,72 @@ class SimJamTest(Generic, EasyResource):
     async def reset(self, seed: Optional[int] = None, command: Optional[Mapping] = None) -> dict:
         if seed is None:
             seed = int(float(self.cfg.get("default_seed", 1)))
-        info = await reset_scene(self.sim, seed, self._mission_cfg(command or {}))
+        cfg = self._mission_cfg(command or {})
+        info = await reset_scene(self.sim, seed, cfg, grass=self._grass_field(cfg))
         self.last_reset = info
         self.needs_reset = False
         LOGGER.info("reset: seed %s", seed)
-        return {"reset": True, "seed": seed,
-                "debris": [{k: d[k] for k in ("name", "x", "y")} for d in info["debris"]]}
+        out = {"reset": True, "seed": seed,
+               "debris": [{k: d[k] for k in ("name", "x", "y")} for d in info["debris"]]}
+        moved = info.get("grass_reset")
+        if moved is not None:
+            out["grass_tiles_raised"] = int(moved.get("sent", 0))
+            if moved.get("error"):
+                out["grass_error"] = str(moved["error"])
+        tool_error = await self._attach_tool()
+        if tool_error:
+            out["tool_usd_error"] = tool_error
+        return out
+
+    async def _attach_tool(self) -> Optional[str]:
+        """Once per configuration: draw the two-in-one tool on the wrist, when a tool_usd is configured. A
+        failure is reported and never stops a reset: the tool is only for the eye."""
+        usd = str(self.cfg.get("tool_usd") or "")
+        attach = getattr(self.sim, "attach_tool", None)
+        if not usd or self.tool_attached or not callable(attach):
+            return None
+        if not getattr(self.sim, "has_arm", False) or getattr(self.sim, "motion", None) is None:
+            return "tool_usd needs the arm and the motion service"
+        try:
+            await attach(usd, str(self.cfg.get("tool_prim") or DEFAULTS["tool_prim"]))
+            self.tool_attached = True
+            return None
+        except Exception as e:
+            LOGGER.warning("could not attach %s to the wrist: %s", usd, e)
+            return f"{type(e).__name__}: {e}"
+
+    def _grass_field(self, cfg: Mapping):
+        """The service's grass field, made on first use. A new service cannot know how an earlier one left the
+        lawn, so its first reset puts every tile back, not only the ones it saw cut."""
+        if self.grass is None and not self.grass_checked and cfg.get("grass", True):
+            self.grass_checked = True
+            self.grass = make_grass(dict(cfg))
+            resend = getattr(self.grass, "resend_all", None)
+            if callable(resend):
+                try:
+                    resend()
+                except Exception:
+                    LOGGER.exception("grass: could not queue every tile")
+        return self.grass
+
+    async def grow(self, seconds: float) -> dict:
+        """Fast-forward the grass by `seconds` of growing time and move the tiles to match."""
+        field = self.grass
+        if field is None:
+            return {"grown": False, "summary": "no grass yet: send reset or run first (with grass on)"}
+        forward = getattr(field, "fast_forward", None)
+        if callable(forward):
+            forward(seconds)
+        else:
+            clock = getattr(field, "_clock", None) or 0.0
+            field.grow(clock + seconds)
+        moved = await flush_grass(self.sim, field)
+        stats = field.stats()
+        out = {"grown": True, "seconds": seconds, "mean_height": stats.get("mean_height"),
+               "min_height": stats.get("min_height"), "tiles_moved": int(moved.get("sent", 0))}
+        if moved.get("error"):
+            out["grass_error"] = str(moved["error"])
+        return out
 
     async def run_task(self, command: Mapping) -> dict:
         cfg = self._mission_cfg(command)
@@ -372,12 +498,30 @@ class SimJamTest(Generic, EasyResource):
                 self.mission.abort("stopped by the operator")
                 return {"stopping": True}
             return {"stopping": False, "summary": "no run in progress"}
+        if cmd == "grow":
+            if self._running():
+                return self._busy()
+            try:
+                seconds = float(command.get("seconds", 60.0))
+            except (TypeError, ValueError):
+                raise ValueError(f"option 'seconds': {command.get('seconds')!r} is not a number")
+            if not math.isfinite(seconds) or seconds < 0:
+                raise ValueError("option 'seconds' must be zero or more")
+            async with self.lock:
+                return await self.grow(seconds)
         if cmd == "list_scenarios":
             return {"options": SCENARIOS,
                     "examples": [{"command": "run"}, {"command": "run", "perception": False},
                                  {"command": "run", "sensor_range_m": 1.0}, {"command": "run", "seed": 3},
                                  {"command": "run", "pickup": False},
-                                 {"command": "run", "actors": False, "debris": False}]}
+                                 {"command": "run", "actors": False, "debris": False},
+                                 {"command": "run", "estop_range_m": 0.3},
+                                 {"command": "run", "ball": False, "relocate": False},
+                                 {"command": "run", "regrow_s": 30},
+                                 {"command": "run", "grass": False},
+                                 {"command": "grow", "seconds": 120}],
+                    "criteria": ["stopped", "time", "safety", "hazard", "coverage", "debris", "edge_trim",
+                                 "geofence", "stability"]}
         if cmd == "vla_status":
             return self.vla.status()
         if cmd == "vla_observe":
@@ -389,4 +533,5 @@ class SimJamTest(Generic, EasyResource):
                 except Exception:
                     pass
             return await self.vla.observe(state, images=as_bool(command.get("images"), False))
-        raise ValueError(f"Unknown command {cmd!r}. Use reset, run, status, stop, list_scenarios, vla_status or vla_observe.")
+        raise ValueError(f"Unknown command {cmd!r}. Use reset, run, status, stop, grow, list_scenarios, vla_status "
+                         "or vla_observe.")
