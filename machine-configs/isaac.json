@@ -275,17 +275,17 @@
       "frame": {
         "parent": "world",
         "translation": {
-          "x": 1200,
-          "y": 1200,
-          "z": 1000
+          "x": 750,
+          "y": 550,
+          "z": 550
         }
       },
       "attributes": {
         "world": "sim-world",
         "target": [
-          0.3,
-          0,
-          0.15
+          0.27,
+          -0.03,
+          0.05
         ],
         "width": 1280,
         "height": 720
