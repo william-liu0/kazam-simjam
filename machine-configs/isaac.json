@@ -4,7 +4,8 @@
       "type": "registry",
       "name": "viam-labs_isaac-sim",
       "module_id": "viam-labs:isaac-sim",
-      "version": "latest"
+      "version": "0.0.7-rc6",
+      "first_run_timeout": "2h0m0s"
     },
     {
       "type": "registry",
@@ -18,16 +19,293 @@
       "name": "sim-world",
       "api": "rdk:component:generic",
       "model": "viam-labs:isaac-sim:world",
-      "attributes": {}
+      "attributes": {
+        "headless": true,
+        "livestream": false,
+        "world_state_store": "world-state",
+        "props": [
+          {
+            "name": "pick_block",
+            "type": "cube",
+            "position": [
+              2.5,
+              0,
+              0.02
+            ],
+            "size": 0.0313,
+            "mass": 0.03,
+            "color": [
+              1,
+              0,
+              0
+            ],
+            "static_friction": 2.0,
+            "dynamic_friction": 2.0
+          },
+          {
+            "name": "bin_floor",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              0.15,
+              0.15,
+              0.005
+            ],
+            "position": [
+              0.32,
+              -0.22,
+              0.0025
+            ],
+            "color": [
+              0.3,
+              0.5,
+              0.8
+            ],
+            "world_state": false
+          },
+          {
+            "name": "bin_wall-xn",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              0.005,
+              0.15,
+              0.08
+            ],
+            "position": [
+              0.2475,
+              -0.22,
+              0.04
+            ],
+            "color": [
+              0.3,
+              0.5,
+              0.8
+            ],
+            "world_state": false
+          },
+          {
+            "name": "bin_wall-xp",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              0.005,
+              0.15,
+              0.08
+            ],
+            "position": [
+              0.3925,
+              -0.22,
+              0.04
+            ],
+            "color": [
+              0.3,
+              0.5,
+              0.8
+            ],
+            "world_state": false
+          },
+          {
+            "name": "bin_wall-yn",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              0.14,
+              0.005,
+              0.08
+            ],
+            "position": [
+              0.32,
+              -0.2925,
+              0.04
+            ],
+            "color": [
+              0.3,
+              0.5,
+              0.8
+            ],
+            "world_state": false
+          },
+          {
+            "name": "bin_wall-yp",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              0.14,
+              0.005,
+              0.08
+            ],
+            "position": [
+              0.32,
+              -0.1475,
+              0.04
+            ],
+            "color": [
+              0.3,
+              0.5,
+              0.8
+            ],
+            "world_state": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "bin",
+      "api": "rdk:component:generic",
+      "model": "rdk:builtin:obstacle",
+      "frame": {
+        "parent": "world",
+        "translation": {
+          "x": 320,
+          "y": -220,
+          "z": 0
+        }
+      },
+      "attributes": {
+        "geometries": [
+          {
+            "type": "box",
+            "x": 150.0,
+            "y": 150.0,
+            "z": 5.0,
+            "label": "floor",
+            "translation": {
+              "x": 0,
+              "y": 0,
+              "z": 2.5
+            }
+          },
+          {
+            "type": "box",
+            "x": 5.0,
+            "y": 150.0,
+            "z": 80.0,
+            "label": "wall-xn",
+            "translation": {
+              "x": -72.5,
+              "y": 0,
+              "z": 40.0
+            }
+          },
+          {
+            "type": "box",
+            "x": 5.0,
+            "y": 150.0,
+            "z": 80.0,
+            "label": "wall-xp",
+            "translation": {
+              "x": 72.5,
+              "y": 0,
+              "z": 40.0
+            }
+          },
+          {
+            "type": "box",
+            "x": 140.0,
+            "y": 5.0,
+            "z": 80.0,
+            "label": "wall-yn",
+            "translation": {
+              "x": 0,
+              "y": -72.5,
+              "z": 40.0
+            }
+          },
+          {
+            "type": "box",
+            "x": 140.0,
+            "y": 5.0,
+            "z": 80.0,
+            "label": "wall-yp",
+            "translation": {
+              "x": 0,
+              "y": 72.5,
+              "z": 40.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "pick-arm",
+      "api": "rdk:component:arm",
+      "model": "viam-labs:isaac-sim:arm",
+      "frame": {
+        "parent": "world"
+      },
+      "attributes": {
+        "world": "sim-world",
+        "asset": "lite6",
+        "max_joint_deg_s": 30,
+        "max_joint_deg_s2": 60,
+        "end_effector_prim": "/World/pick_arm/gripper/uflite_gripper_link"
+      }
+    },
+    {
+      "name": "pick-gripper",
+      "api": "rdk:component:gripper",
+      "model": "viam-labs:isaac-sim:gripper",
+      "frame": {
+        "parent": "pick-arm",
+        "translation": {
+          "x": 0,
+          "y": 0,
+          "z": 83.6
+        }
+      },
+      "attributes": {
+        "world": "sim-world",
+        "arm": "pick-arm",
+        "asset": "lite6_gripper",
+        "jaw_layout": "wide",
+        "sensorless": true,
+        "grab_timeout_sec": 20
+      }
+    },
+    {
+      "name": "scene-cam",
+      "api": "rdk:component:camera",
+      "model": "viam-labs:isaac-sim:camera",
+      "frame": {
+        "parent": "world",
+        "translation": {
+          "x": 1200,
+          "y": 1200,
+          "z": 1000
+        }
+      },
+      "attributes": {
+        "world": "sim-world",
+        "target": [
+          0.3,
+          0,
+          0.15
+        ],
+        "width": 1280,
+        "height": 720
+      }
     }
   ],
   "services": [
+    {
+      "name": "world-state",
+      "api": "rdk:service:world_state_store",
+      "model": "rdk:builtin:builtin"
+    },
     {
       "name": "simjam-test",
       "api": "rdk:service:generic",
       "model": "hackathons:kazam:simjam-test",
       "attributes": {
-        "world": "sim-world"
+        "world": "sim-world",
+        "arm": "pick-arm",
+        "gripper": "pick-gripper"
       }
     }
   ]
