@@ -9,7 +9,9 @@ and time all hold.
     {"command": "reset", "seed": 7}              -> the same scene every time for seed 7
     {"command": "run"}                           -> {"passed": bool, "summary": "<one line>", "metrics": {...}}
     {"command": "run", "seed": 3, "perception": false}   -> failure injection (see list_scenarios)
+    {"command": "run", "wait": false}            -> starts the run and returns at once; poll status for the result
     {"command": "status"}                        -> the last result, or {"running": true, ...} during a run
+    {"command": "stop"}                          -> ends a run in progress (it is graded as failed)
     {"command": "list_scenarios"}                -> run options and what each proves
     {"command": "vla_status"} / {"command": "vla_observe", "images": false}
 """
@@ -153,6 +155,7 @@ class SimJamTest(Generic, EasyResource):
     last_reset: Optional[dict] = None
     needs_reset: bool = True
     lock: asyncio.Lock
+    background: Optional[asyncio.Future] = None
 
     @classmethod
     def new(cls, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]) -> Self:
@@ -246,9 +249,15 @@ class SimJamTest(Generic, EasyResource):
             return result
 
     async def status(self) -> dict:
-        if self.lock.locked() and self.mission is not None:
-            return {"running": True, "phase": self.mission.phase, "progress": self.mission.progress()}
+        if self.lock.locked():
+            if self.mission is not None:
+                return {"running": True, "phase": self.mission.phase, "progress": self.mission.progress()}
+            return {"running": True, "phase": "resetting the scene", "progress": {}}
         return self.last_result or {"passed": None, "summary": "no run yet", "metrics": {}}
+
+    def _busy(self) -> dict:
+        return {"passed": None, "running": True,
+                "summary": 'A run is in progress. Send {"command": "status"} to follow it or {"command": "stop"} to end it.'}
 
     async def do_command(
         self,
@@ -259,13 +268,26 @@ class SimJamTest(Generic, EasyResource):
     ) -> Mapping[str, ValueTypes]:
         cmd = command.get("command")
         if cmd == "reset":
+            if self.lock.locked():
+                return self._busy()
             seed = command.get("seed")
             async with self.lock:
                 return await self.reset(None if seed is None else int(seed), command)
         if cmd == "run":
+            if self.lock.locked():
+                return self._busy()
+            if command.get("wait") is False:
+                # for clients with a short DoCommand timeout: start now, read the result from status
+                self.background = asyncio.ensure_future(self.run(command))
+                return {"started": True, "summary": 'Run started. Send {"command": "status"} for progress and the result.'}
             return await self.run(command)
         if cmd == "status":
             return await self.status()
+        if cmd == "stop":
+            if self.mission is not None and self.lock.locked():
+                self.mission.abort("stopped by the operator")
+                return {"stopping": True}
+            return {"stopping": False, "summary": "no run in progress"}
         if cmd == "list_scenarios":
             return {"options": SCENARIOS,
                     "examples": [{"command": "run"}, {"command": "run", "perception": False},
@@ -283,4 +305,4 @@ class SimJamTest(Generic, EasyResource):
                 except Exception:
                     pass
             return await self.vla.observe(state, images=bool(command.get("images", False)))
-        raise ValueError(f"Unknown command {cmd!r}. Use reset, run, status, list_scenarios, vla_status or vla_observe.")
+        raise ValueError(f"Unknown command {cmd!r}. Use reset, run, status, stop, list_scenarios, vla_status or vla_observe.")

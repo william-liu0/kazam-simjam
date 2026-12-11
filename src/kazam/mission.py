@@ -186,6 +186,7 @@ class Mission:
         self._debris_window: set = set()
         self.arm_used = False
         self.arm_error: Optional[str] = None
+        self.aborted: Optional[str] = None
         self._arm_task: Optional[asyncio.Task] = None
         self._arm_label = ""
         self._arm_seg = -1
@@ -218,6 +219,10 @@ class Mission:
         return {"x": self.pose[0], "y": self.pose[1], "yaw": self.pose[2], "speed": self.speed,
                 "yaw_rate": self.yaw_rate, "blades_on": self.blades_on, "trimmer_on": self.trimmer_on,
                 "phase": self.phase, "t": self.t}
+
+    def abort(self, reason: str) -> None:
+        """End the run at the next tick; it is graded as failed."""
+        self.aborted = reason
 
     def _log(self, msg: str) -> None:
         self.timeline.append(f"{self.t:6.1f}s {msg}")
@@ -488,6 +493,9 @@ class Mission:
                 timed_out = True
                 self._log("time limit reached")
                 break
+            if self.aborted:
+                self._log(self.aborted)
+                break
 
             # perceive and decide
             things = dict(living)
@@ -605,6 +613,7 @@ class Mission:
                                 c["stability_brake_g"], c["min_stability_factor"])
         metrics["stability"] = stab
         checks = [
+            ("stopped", not self.aborted, f"{self.aborted} at {self.seg_i}/{len(self.plan)} segments"),
             ("coverage", cov >= float(c["min_coverage"]),
              f"coverage {cov:.1%} is below {float(c['min_coverage']):.0%}"),
             ("safety", s.ok, f"safety: {s.first_violation}"),
