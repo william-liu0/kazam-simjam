@@ -36,6 +36,7 @@ from viam.resource.base import ResourceBase
 from viam.resource.easy_resource import EasyResource
 from viam.resource.types import Model, ModelFamily
 from viam.services.generic import Generic
+from viam.services.motion import Motion
 from viam.utils import ValueTypes, struct_to_dict
 
 from kazam import scene
@@ -51,6 +52,7 @@ DEFAULTS = {
     "odometry": scene.ODOMETRY,
     "arm": scene.ARM,
     "tool": scene.TOOL,
+    "motion": "builtin",
     "default_seed": 1,
     "vla": DEFAULT_VLA,
     **MISSION_DEFAULTS,
@@ -98,8 +100,9 @@ class ViamSim:
     """The mission's Sim interface on the real resources."""
 
     def __init__(self, base: Base, odo: MovementSensor, world: GenericComponent, arm: Optional[Arm],
-                 tool: Optional[Gripper] = None):
+                 tool: Optional[Gripper] = None, motion: Optional[Motion] = None, tool_frame: str = ""):
         self.base, self.odo, self.world, self.arm, self.tool = base, odo, world, arm, tool
+        self.motion, self.tool_frame = motion, tool_frame
         self.has_arm = arm is not None
         self.has_tool = arm is not None and tool is not None
 
@@ -138,6 +141,13 @@ class ViamSim:
     async def release(self) -> None:
         await self.tool.open()
 
+    async def tool_xy(self):
+        """Where the frame system says the tool tip is, in world metres; None when it cannot say."""
+        if self.motion is None or not self.tool_frame:
+            return None
+        pif = await self.motion.get_pose(component_name=self.tool_frame, destination_frame="world")
+        return pif.pose.x / 1000.0, pif.pose.y / 1000.0
+
     async def get_prop(self, name):
         reply = await self.world.do_command({"command": "get_prop_pose", "prop": name})
         return _xyz(reply["pose"]["position"])
@@ -175,7 +185,8 @@ class SimJamTest(Generic, EasyResource):
         """Required: world, base, odometry. Optional: the roof arm, its tool and the VLA cameras."""
         a = cls._attrs(config)
         required = [str(a["world"]), str(a["base"]), str(a["odometry"])]
-        optional = [str(a[k]) for k in ("arm", "tool") if a.get(k)] + [str(c) for c in a["vla"].get("cameras") or []]
+        optional = [str(a[k]) for k in ("arm", "tool", "motion") if a.get(k)]
+        optional += [str(c) for c in a["vla"].get("cameras") or []]
         return required, optional
 
     def reconfigure(self, config: ComponentConfig, dependencies: Mapping[ResourceName, ResourceBase]) -> None:
@@ -190,7 +201,9 @@ class SimJamTest(Generic, EasyResource):
             cam = dependencies.get(Camera.get_resource_name(str(name)))
             if cam is not None:
                 cams[str(name)] = cam
-        self.sim = ViamSim(base, odo, world, arm, tool)
+        motion = dependencies.get(Motion.get_resource_name(str(self.cfg["motion"]))) if self.cfg.get("motion") else None
+        tool_frame = str(self.cfg["tool"]) if tool is not None else (str(self.cfg["arm"]) if arm is not None else "")
+        self.sim = ViamSim(base, odo, world, arm, tool, motion, tool_frame)
         self.vla = VlaRunner(self.cfg["vla"], cams)
         self.needs_reset = True
 

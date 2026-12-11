@@ -79,6 +79,15 @@ class FakeSim:
         c, s = math.cos(self.yaw), math.sin(self.yaw)
         return self.x + c * TRIM_TOOL[0] - s * TRIM_TOOL[1], self.y + s * TRIM_TOOL[0] + c * TRIM_TOOL[1]
 
+    async def tool_xy(self):
+        """The tool tip in the world: beside the body in the trim / pick pose, else over the roof."""
+        if not self.has_tool or not self.arm_moves:
+            return None
+        if abs(self.arm_moves[-1][1] - 28.9) < 2.0:
+            return self._tool_xy()
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        return self.x + c * TRAY[0] - s * TRAY[1], self.y + s * TRAY[0] + c * TRAY[1]
+
     async def grab(self) -> bool:
         """Attach the loose prop under the tool, if one is within 0.15 m of it."""
         self._count("grab")

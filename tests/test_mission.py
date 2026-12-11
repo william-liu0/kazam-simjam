@@ -9,8 +9,9 @@ from kazam.mission import Mission, reset_scene  # noqa: E402
 
 
 def run(seed=1, sim=None, **opts):
+    """One mission on the fake world. By default the mower has its roof arm and tool, as on the real machine."""
     async def go():
-        s = sim or FakeSim()
+        s = sim or FakeSim(has_arm=True, has_tool=True)
         scene = await reset_scene(s, seed, opts)
         return await Mission(s, opts, scene).run()
     return asyncio.run(go())
@@ -57,6 +58,22 @@ def test_default_seed_passes():
     assert m["stops_for_living"] >= 1
     assert m["debris_mowed_over"] == 0
     assert m["sim_duration_s"] < 240
+    assert m["trimmer_head"]["source"] == "measured"
+
+
+def test_without_an_arm_the_edge_cannot_be_trimmed():
+    r = run(1, sim=FakeSim())
+    # no trimmer, and the deck has to be raised over both pieces of debris, which costs coverage
+    assert not r["passed"] and "edge_trim" in r["metrics"]["failed_criteria"], r["summary"]
+    assert r["metrics"]["edge_trim"] == 0.0 and r["metrics"]["trimmer_head"]["source"] == "not deployed"
+    assert r["metrics"]["debris_mowed_over"] == 0 and r["metrics"]["debris_deck_raises"] == 2
+    # the driving and the safety still hold up when the arm's jobs are not asked for
+    assert run(1, sim=FakeSim(), min_edge_trim=0.0, min_coverage=0.85)["passed"]
+
+
+def test_running_out_of_time_says_so():
+    r = run(1, time_limit_s=60)
+    assert not r["passed"] and r["summary"].startswith("FAIL: did not finish within 60 s"), r["summary"]
 
 
 def test_no_perception_fails_on_safety():

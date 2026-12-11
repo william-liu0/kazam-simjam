@@ -14,6 +14,7 @@ A Sim provides:
     async grab() -> bool                only called when has_tool: attach the prop under the tool
     async release()
     async get_prop(name) -> (x, y, z)   a prop's position now
+    async tool_xy() -> (x, y) or None   optional: where the tool tip is in the world right now
 """
 
 import asyncio
@@ -190,6 +191,9 @@ class Mission:
         self._arm_task: Optional[asyncio.Task] = None
         self._arm_label = ""
         self._arm_seg = -1
+        self.head_local = (TRIM_TOOL[0], TRIM_TOOL[1])   # the trimmer head in base axes; measured when it deploys
+        self.head_source = "not deployed"
+        self.trim_ready = False
         self.collected: List[str] = []
         self.pick_attempts = 0
         self.pick_failures: List[str] = []
@@ -230,7 +234,7 @@ class Mission:
     # ---- grading ----
 
     def head_pos(self, pose):
-        return G.to_world(pose, TRIM_TOOL[0], TRIM_TOOL[1])
+        return G.to_world(pose, self.head_local[0], self.head_local[1])
 
     def _grade_interval(self, a, b, deck_on: bool, trim_on: bool) -> None:
         if not (deck_on or trim_on or self.debris):
@@ -348,8 +352,31 @@ class Mission:
         joints = self.cfg.get(f"{pose_name}_joints_deg")
         if not joints:
             return
+        if pose_name != "trim":
+            self.trim_ready = False
         await self.sim.move_arm([float(j) for j in joints])
         self.arm_used = True
+        if pose_name == "trim":
+            await self._measure_head()
+
+    async def _measure_head(self) -> None:
+        """The trimmer only counts once the arm has put the head where it belongs. Ask the frame system where the
+        tool tip really is and grade with that; fall back to the nominal spot when nothing can tell us."""
+        measured = None
+        if hasattr(self.sim, "tool_xy"):
+            try:
+                measured = await self.sim.tool_xy()
+            except Exception as e:
+                self._log(f"could not measure the trimmer head: {type(e).__name__}: {e}")
+        if measured is None:
+            self.head_local, self.head_source = (TRIM_TOOL[0], TRIM_TOOL[1]), "nominal"
+        else:
+            x, y, yaw, _ = await self.sim.read_pose()
+            lx, ly = G.to_local((x, y, yaw), measured[0], measured[1])
+            self.head_local, self.head_source = (round(lx, 3), round(ly, 3)), "measured"
+            if math.hypot(lx - TRIM_TOOL[0], ly - TRIM_TOOL[1]) > 0.15:
+                self._log(f"trimmer head is at ({lx:.2f}, {ly:.2f}) in the body frame, not at {TRIM_TOOL}")
+        self.trim_ready = True
 
     async def _pickup(self, d: dict) -> None:
         """Lift one piece of debris into the roof tray. The base is already stopped."""
@@ -538,7 +565,7 @@ class Mission:
             else:
                 self.phase = self._arm_label if arm_busy else seg["name"]
             self.blades_on = tool == "deck" and not hold and deck_ok and not done and not arm_busy and not pick_hold
-            self.trimmer_on = tool == "trimmer" and not hold and not done and not arm_busy
+            self.trimmer_on = tool == "trimmer" and self.trim_ready and not hold and not done and not arm_busy
             if done:
                 self.seg_i += 1
                 self._log(f"done: {seg['name']}")
@@ -602,6 +629,7 @@ class Mission:
             "detected": sorted(self.perception.ever),
             "geofence_excursions": self.fence_excursions,
             "arm_used": self.arm_used,
+            "trimmer_head": {"source": self.head_source, "x": self.head_local[0], "y": self.head_local[1]},
             "perception": bool(c["perception"]),
             "sensor_range_m": float(c["sensor_range_m"]),
             "debris_left": [{k: d[k] for k in ("name", "x", "y")} for d in self.debris],
@@ -614,6 +642,8 @@ class Mission:
         metrics["stability"] = stab
         checks = [
             ("stopped", not self.aborted, f"{self.aborted} at {self.seg_i}/{len(self.plan)} segments"),
+            ("time", not timed_out and self.t <= float(c["time_limit_s"]),
+             f"did not finish within {float(c['time_limit_s']):.0f} s (stopped at {self.seg_i}/{len(self.plan)} segments)"),
             ("coverage", cov >= float(c["min_coverage"]),
              f"coverage {cov:.1%} is below {float(c['min_coverage']):.0%}"),
             ("safety", s.ok, f"safety: {s.first_violation}"),
@@ -624,8 +654,6 @@ class Mission:
             ("stability", stab["ok"],
              f"stability: the arm could tip the machine (safety factor {stab['worst_safety_factor']} on a "
              f"{float(c['stability_slope_deg']):g} deg slope, needs {float(c['min_stability_factor']):g})"),
-            ("time", not timed_out and self.t <= float(c["time_limit_s"]),
-             f"did not finish within {float(c['time_limit_s']):.0f} s (stopped at {self.seg_i}/{len(self.plan)} segments)"),
         ]
         failed = [name for name, ok, _ in checks if not ok]
         metrics["failed_criteria"] = failed
