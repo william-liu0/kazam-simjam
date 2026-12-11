@@ -59,8 +59,11 @@ ACTORS = [
 # ---- debris: small loose props. Each lies beside an even stripe (the mower passes it on its right,
 # where the arm reaches the ground) and in a wheel track of the next stripe, so it has to go. ----
 DEBRIS = [
-    {"name": "stick_1", "kind": "stick", "size": [0.50, 0.08, 0.025], "color": [0.40, 0.26, 0.13], "mass": 0.3},
-    {"name": "stone_1", "kind": "stone", "size": [0.18, 0.15, 0.025], "color": [0.55, 0.55, 0.55], "mass": 0.8},
+    {"name": "stick_1", "kind": "stick", "size": [0.50, 0.08, 0.025], "color": [0.40, 0.26, 0.13], "mass": 0.3,
+     "x_range": [3.0, 10.0]},
+    # the stone lies toward the far end of stripe 2, so that kid_2 crosses in front of the mower before it
+    {"name": "stone_1", "kind": "stone", "size": [0.18, 0.15, 0.025], "color": [0.55, 0.55, 0.55], "mass": 0.8,
+     "x_range": [8.3, 9.6]},
 ]
 DEBRIS_STRIPES = [0, 2]       # item i lies beside stripe DEBRIS_STRIPES[i % 2], at lateral offset TRIM_TOOL[1]
 DEBRIS_LATERAL = 0.40         # (kept for older configs) half-width of the band debris may lie in

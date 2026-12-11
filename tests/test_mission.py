@@ -23,6 +23,9 @@ def test_arm_collects_debris_and_trims():
     assert sorted(m["debris_collected"]) == ["stick_1", "stone_1"], m["timeline"]
     assert m["debris_deck_raises"] == 0
     assert m["arm_used"] and m["edge_trim"] >= 0.9
+    # kid_1 on stripe 1, kid_2 on stripe 2 and dog_1 on stripe 3 each step in front of the mower
+    assert m["stops_for_living"] == 3, m["timeline"]
+    assert m["min_clearance_moving_m"] > 0.8 and m["min_blade_clearance_m"] > 2.0
 
 
 def test_failed_grab_falls_back_to_raising_the_deck():
@@ -38,6 +41,13 @@ def test_arm_seeds_pass():
         r = run(seed, sim=FakeSim(has_arm=True, has_tool=True))
         assert r["passed"], (seed, r["summary"])
         assert len(r["metrics"]["debris_collected"]) == 2, (seed, r["metrics"]["timeline"])
+        assert r["metrics"]["stops_for_living"] == 3, (seed, r["metrics"]["timeline"])
+
+
+def test_blind_robot_fails_with_the_arm_too():
+    for opts in ({"perception": False}, {"sensor_range_m": 1.0}):
+        r = run(1, sim=FakeSim(has_arm=True, has_tool=True), **opts)
+        assert not r["passed"] and r["summary"].startswith("FAIL: safety"), r["summary"]
 
 
 def test_default_seed_passes():
@@ -86,3 +96,23 @@ def test_reset_places_debris_deterministically():
     assert a[0] != c[0]
     for d in a[0]:
         assert 3.0 <= d["x"] <= 10.0
+
+
+def test_stability_numbers_match_a_hand_calculation():
+    from kazam import stability
+    # Arm level to the right (-y), flat ground, no braking. The right-hand edge of the support polygon runs from
+    # (0, -0.8) to (2.24, -0.635); at the arm's x it is at about y = -0.75.
+    r = stability.analyze(-90.0)
+    # body: 1210 kg, 0.75 m inside. arm: 64 kg at y = -0.4 - 0.45 * 1.75 = -1.19, payload 20 kg at y = -2.15.
+    restoring = 1210 * 0.745
+    overturning = 64 * (1.1875 - 0.75) + 20 * (2.15 - 0.75)
+    assert abs(r["safety_factor"] - restoring / overturning) / (restoring / overturning) < 0.06
+    rep = stability.report()
+    assert rep["ok"] and rep["worst_safety_factor"] >= 2.0 and rep["flat_safety_factor"] > rep["worst_safety_factor"]
+    light = stability.report(vehicle_mass_kg=150)
+    assert not light["ok"]
+
+
+def test_a_body_too_light_for_the_arm_fails_on_stability():
+    r = run(1, actors=False, debris=False, vehicle_mass_kg=150)
+    assert not r["passed"] and "stability" in r["metrics"]["failed_criteria"], r["summary"]

@@ -22,6 +22,7 @@ import random
 from typing import Callable, Dict, List, Optional
 
 from . import geometry as G
+from . import stability
 from .actors import plan_actors, positions as actor_positions
 from .coverage import Coverage, EdgeTrim
 from .safety import Perception, SafetyMonitor
@@ -62,6 +63,13 @@ DEFAULTS = {
     "pickup": True,
     "pick_window_m": 0.20,
     "pan_sign": 1.0,
+    # The tip-over check (see stability.py): the body, the arm and its rated payload, on a slope, while braking.
+    "vehicle_mass_kg": stability.VEHICLE["mass_kg"],
+    "arm_mass_kg": stability.ARM["mass_kg"],
+    "arm_payload_kg": stability.ARM["payload_kg"],
+    "stability_slope_deg": 15.0,
+    "stability_brake_g": 0.5,
+    "min_stability_factor": 2.0,
 }
 
 # Run options a `run` command may override, and what each one proves.
@@ -73,6 +81,7 @@ SCENARIOS = {
     "actors": "false: no living things cross the lawn (clean coverage run).",
     "debris": "false: no debris on the lawn.",
     "pickup": "false: the arm does not pick debris up; the mower raises its deck over it instead.",
+    "vehicle_mass_kg": "e.g. 150: a body too light to carry the arm. Proves the test fails on stability.",
     "min_coverage": "Coverage threshold (default 0.90). 0.99 makes a normal run fail on coverage.",
     "min_edge_trim": "Edge-trim threshold (default 0.90).",
     "time_limit_s": "Time limit (default 240). A small value proves the run fails on time.",
@@ -98,7 +107,7 @@ def place_debris(seed: int, enabled: bool = True) -> List[dict]:
             out.append({"name": d["name"], "x": x, "y": y, "yaw": 0.0, "active": False, "r": r, "z": z})
             continue
         stripe = DEBRIS_STRIPES[i % len(DEBRIS_STRIPES)]
-        x = rng.uniform(3.0, 10.0)
+        x = rng.uniform(*d.get("x_range", (3.0, 10.0)))
         y = STRIPE_Y[stripe] + TRIM_TOOL[1]
         # a stick lies roughly along the stripe, so the tool cannot miss it sideways
         yaw = rng.uniform(-0.2, 0.2) if d["kind"] == "stick" else rng.uniform(-math.pi, math.pi)
@@ -108,7 +117,7 @@ def place_debris(seed: int, enabled: bool = True) -> List[dict]:
 
 
 async def reset_scene(sim, seed: int, cfg: Optional[dict] = None) -> dict:
-    """Stop, reset the world, wait, then place debris and park the actors."""
+    """Stop, reset the world, wait, then place the debris and stand the living things at their waiting spots."""
     cfg = {**DEFAULTS, **(cfg or {})}
     await sim.stop()
     await sim.world_reset()
@@ -116,8 +125,12 @@ async def reset_scene(sim, seed: int, cfg: Optional[dict] = None) -> dict:
     debris = place_debris(seed, bool(cfg["debris"]))
     for d in debris:
         await sim.set_prop(d["name"], [d["x"], d["y"], d["z"]], G.yaw_quat(d["yaw"]))
+    waits = {p.name: p for p in (plan_actors(seed) if cfg["actors"] else [])}
     for a in ACTORS:
-        await sim.set_prop(a["name"], [a["park"][0], a["park"][1], a["size"][2] / 2 + 0.01], G.yaw_quat(0.0))
+        plan = waits.get(a["name"])
+        x, y = plan.wait if plan else a["park"]
+        yaw = plan.nominal(0.0)[2] if plan else 0.0
+        await sim.set_prop(a["name"], [x, y, a["size"][2] / 2 + 0.01], G.yaw_quat(yaw))
     return {"seed": seed, "debris": debris}
 
 
@@ -126,7 +139,7 @@ def build_plan() -> List[dict]:
     for k in range(len(STRIPE_Y)):
         y = STRIPE_Y[k]
         x0, x1 = (STRIPE_X[0], STRIPE_X[1]) if k % 2 == 0 else (STRIPE_X[1], STRIPE_X[0])
-        segs.append({"kind": "drive", "a": (x0, y), "b": (x1, y), "tool": "deck", "name": f"stripe {k}"})
+        segs.append({"kind": "drive", "a": (x0, y), "b": (x1, y), "tool": "deck", "name": f"stripe {k}", "stripe": k})
         if k < len(STRIPE_Y) - 1:
             segs.append({"kind": "spin", "yaw": -math.pi / 2, "name": f"turn {k}"})
             segs.append({"kind": "drive", "a": (x1, y), "b": (x1, y - STRIPE_PITCH), "tool": None, "name": f"turn {k}"})
@@ -277,6 +290,9 @@ class Mission:
         allowed, cap, hold = True, None, False
         facing = abs(G.wrap(pose[2])) < math.radians(8)      # picks happen on +x stripes
         for d in self.debris:
+            if d.get("picking"):                             # the arm is on it: stand still, nothing else to decide
+                hold = True
+                continue
             if d["name"] not in seen:
                 continue
             lx, ly = G.to_local(pose, d["x"], d["y"])
@@ -334,6 +350,7 @@ class Mission:
         """Lift one piece of debris into the roof tray. The base is already stopped."""
         c = self.cfg
         name = d["name"]
+        d["picking"] = True
         self.pick_attempts += 1
         x, y, yaw, _ = await self.sim.read_pose()
         lx, _ly = G.to_local((x, y, yaw), d["x"], d["y"])
@@ -354,10 +371,8 @@ class Mission:
                 await self.sim.move_arm([float(j) for j in c["drop_joints_deg"]])
                 await self.sim.release()
                 await self.sim.sleep(0.6)
-                px, py, pz = await self.sim.get_prop(name)
+                _px, _py, pz = await self.sim.get_prop(name)
                 ok = pz > 0.8                                # it is on the roof, not back on the lawn
-                if ok:
-                    d["x"], d["y"] = px, py
         finally:
             self.arm_used = True
             try:
@@ -368,6 +383,7 @@ class Mission:
                     self.debris = [o for o in self.debris if o["name"] != name]
                     self._log(f"collected {name} (pan {pan:+.1f} deg)")
                 else:
+                    d["picking"] = False
                     d["no_pick"] = True                      # fall back to raising the deck over it
                     self.pick_failures.append(name)
                     self._log(f"could not pick {name}; will raise the deck over it")
@@ -465,7 +481,7 @@ class Mission:
             # grade the interval that just ended, with the tools as they were
             self._grade_interval(last_pose, pose, deck_prev, trim_prev)
             self._check_fence(pose)
-            true_pos = actor_positions(self.actor_plans, self.t, pose)
+            true_pos = actor_positions(self.actor_plans, self.t, pose, seg.get("stripe"))
             living = {n: (p[0], p[1]) for n, p in true_pos.items()}
             self.safety.check(self.t, pose, self.speed, deck_prev, self.head_pos(pose), trim_prev, living)
             if self.t > limit:
@@ -585,6 +601,9 @@ class Mission:
         }
         if self.arm_error:
             metrics["arm_error"] = self.arm_error
+        stab = stability.report(c["vehicle_mass_kg"], c["arm_mass_kg"], c["arm_payload_kg"], c["stability_slope_deg"],
+                                c["stability_brake_g"], c["min_stability_factor"])
+        metrics["stability"] = stab
         checks = [
             ("coverage", cov >= float(c["min_coverage"]),
              f"coverage {cov:.1%} is below {float(c['min_coverage']):.0%}"),
@@ -593,6 +612,9 @@ class Mission:
             ("edge_trim", edge >= float(c["min_edge_trim"]),
              f"edge trim {edge:.1%} is below {float(c['min_edge_trim']):.0%}"),
             ("geofence", self.fence_excursions == 0, f"left the lawn {self.fence_excursions} time(s)"),
+            ("stability", stab["ok"],
+             f"stability: the arm could tip the machine (safety factor {stab['worst_safety_factor']} on a "
+             f"{float(c['stability_slope_deg']):g} deg slope, needs {float(c['min_stability_factor']):g})"),
             ("time", not timed_out and self.t <= float(c["time_limit_s"]),
              f"did not finish within {float(c['time_limit_s']):.0f} s (stopped at {self.seg_i}/{len(self.plan)} segments)"),
         ]
@@ -602,7 +624,8 @@ class Mission:
             mc = metrics["min_clearance_moving_m"]
             summary = (f"PASS: mowed {cov:.1%}, trimmed {edge:.0%} of the edge, stopped {self.stops} time(s) for "
                        f"people/animals (min clearance while moving {mc if mc is not None else '-'} m), "
-                       f"arm collected {len(self.collected)} piece(s) of debris.")
+                       f"arm collected {len(self.collected)} piece(s) of debris, tip-over safety factor "
+                       f"{stab['worst_safety_factor']}.")
             return {"passed": True, "summary": summary, "metrics": metrics}
         first = next(msg for name, ok, msg in checks if not ok)
         return {"passed": False, "summary": f"FAIL: {first}", "metrics": metrics}
