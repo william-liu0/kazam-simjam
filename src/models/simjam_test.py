@@ -53,7 +53,7 @@ DEFAULTS = {
     "theta_sign": -1.0,
     "approach_mm": 100.0,
     "carry_z_mm": 200.0,
-    "drop_z_mm": 130.0,
+    "drop_z_mm": 100.0,  # block bottom ~84 mm, just over the 80 mm rim: lower drops land nearer the centre
     # The block must rise at least this far off the floor after the grab, or the grasp missed.
     "lift_check_mm": 60.0,
 }
