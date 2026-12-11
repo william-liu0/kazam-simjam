@@ -14,6 +14,14 @@
       "version": "latest"
     }
   ],
+  "packages": [
+    {
+      "name": "kazam-mower-urdf",
+      "package": "6d6c7293-bc67-43e4-9c8b-31c76aac27d3/kazam-mower-urdf",
+      "type": "archive",
+      "version": "0.0.1"
+    }
+  ],
   "components": [
     {
       "name": "sim-world",
@@ -22,250 +30,357 @@
       "attributes": {
         "headless": true,
         "livestream": false,
+        "real_time": true,
+        "camera_idle_sec": 2,
         "world_state_store": "world-state",
+        "dome_light": true,
         "props": [
           {
-            "name": "pick_block",
+            "name": "lawn",
             "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              20.5,
+              8.59,
+              0.004
+            ],
             "position": [
-              2.5,
-              0,
+              6.75,
+              -2.6950000000000003,
+              0.002
+            ],
+            "color": [
+              0.22,
+              0.48,
+              0.16
+            ],
+            "world_state": false
+          },
+          {
+            "name": "sidewalk",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              20.5,
+              1.6,
               0.02
             ],
-            "size": 0.0313,
-            "mass": 0.03,
-            "color": [
-              1,
-              0,
-              0
+            "position": [
+              6.75,
+              -7.79,
+              0.01
             ],
-            "static_friction": 2.0,
-            "dynamic_friction": 2.0
+            "color": [
+              0.72,
+              0.71,
+              0.68
+            ],
+            "world_state": false
           },
           {
-            "name": "bin_floor",
+            "name": "planter",
             "type": "cube",
             "fixed": true,
             "size": 1,
             "scale": [
+              5.0,
+              0.8,
+              0.6
+            ],
+            "position": [
+              6.6,
+              3.4,
+              0.3
+            ],
+            "color": [
+              0.45,
+              0.3,
+              0.2
+            ],
+            "world_state": false
+          },
+          {
+            "name": "hedge",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              4.8,
+              0.6,
+              0.5
+            ],
+            "position": [
+              6.6,
+              3.4,
+              0.85
+            ],
+            "color": [
+              0.12,
+              0.36,
+              0.14
+            ],
+            "world_state": false
+          },
+          {
+            "name": "bench",
+            "type": "cube",
+            "fixed": true,
+            "size": 1,
+            "scale": [
+              1.6,
+              0.45,
+              0.5
+            ],
+            "position": [
+              9.0,
+              -8.09,
+              0.25
+            ],
+            "color": [
+              0.4,
+              0.26,
+              0.15
+            ],
+            "world_state": false
+          },
+          {
+            "name": "kid_1",
+            "type": "cube",
+            "size": 1,
+            "scale": [
+              0.3,
+              0.38,
+              1.1
+            ],
+            "mass": 25.0,
+            "color": [
+              0.9,
               0.15,
+              0.15
+            ],
+            "position": [
+              -2.5,
+              2.6,
+              0.56
+            ],
+            "static_friction": 1.0,
+            "dynamic_friction": 1.0
+          },
+          {
+            "name": "kid_2",
+            "type": "cube",
+            "size": 1,
+            "scale": [
+              0.3,
+              0.38,
+              1.25
+            ],
+            "mass": 25.0,
+            "color": [
               0.15,
-              0.005
+              0.35,
+              0.9
             ],
             "position": [
-              0.32,
-              -0.22,
-              0.0025
+              -2.5,
+              3.4,
+              0.635
             ],
-            "color": [
-              0.3,
-              0.5,
-              0.8
-            ],
-            "world_state": false
+            "static_friction": 1.0,
+            "dynamic_friction": 1.0
           },
           {
-            "name": "bin_wall-xn",
+            "name": "dog_1",
             "type": "cube",
-            "fixed": true,
             "size": 1,
             "scale": [
-              0.005,
-              0.15,
-              0.08
+              0.75,
+              0.28,
+              0.5
+            ],
+            "mass": 25.0,
+            "color": [
+              0.8,
+              0.6,
+              0.25
             ],
             "position": [
-              0.2475,
-              -0.22,
-              0.04
+              16.0,
+              2.8,
+              0.26
             ],
-            "color": [
-              0.3,
-              0.5,
-              0.8
-            ],
-            "world_state": false
+            "static_friction": 1.0,
+            "dynamic_friction": 1.0
           },
           {
-            "name": "bin_wall-xp",
+            "name": "stick_1",
             "type": "cube",
-            "fixed": true,
             "size": 1,
             "scale": [
-              0.005,
-              0.15,
-              0.08
+              0.4,
+              0.04,
+              0.025
+            ],
+            "mass": 0.15,
+            "color": [
+              0.4,
+              0.26,
+              0.13
             ],
             "position": [
-              0.3925,
-              -0.22,
-              0.04
+              -3.1,
+              1.2,
+              0.0225
             ],
-            "color": [
-              0.3,
-              0.5,
-              0.8
-            ],
-            "world_state": false
+            "static_friction": 1.0,
+            "dynamic_friction": 1.0
           },
           {
-            "name": "bin_wall-yn",
+            "name": "stone_1",
             "type": "cube",
-            "fixed": true,
             "size": 1,
             "scale": [
-              0.14,
-              0.005,
-              0.08
+              0.09,
+              0.07,
+              0.025
+            ],
+            "mass": 0.3,
+            "color": [
+              0.55,
+              0.55,
+              0.55
             ],
             "position": [
-              0.32,
-              -0.2925,
-              0.04
+              -3.1,
+              1.5,
+              0.0225
             ],
-            "color": [
-              0.3,
-              0.5,
-              0.8
-            ],
-            "world_state": false
-          },
-          {
-            "name": "bin_wall-yp",
-            "type": "cube",
-            "fixed": true,
-            "size": 1,
-            "scale": [
-              0.14,
-              0.005,
-              0.08
-            ],
-            "position": [
-              0.32,
-              -0.1475,
-              0.04
-            ],
-            "color": [
-              0.3,
-              0.5,
-              0.8
-            ],
-            "world_state": false
+            "static_friction": 1.0,
+            "dynamic_friction": 1.0
           }
         ]
       }
     },
     {
-      "name": "bin",
-      "api": "rdk:component:generic",
-      "model": "rdk:builtin:obstacle",
+      "name": "mower-joints",
+      "api": "rdk:component:arm",
+      "model": "viam-labs:isaac-sim:arm",
       "frame": {
         "parent": "world",
         "translation": {
-          "x": 320,
-          "y": -220,
+          "x": 0,
+          "y": 0,
           "z": 0
         }
       },
       "attributes": {
-        "geometries": [
-          {
-            "type": "box",
-            "x": 150.0,
-            "y": 150.0,
-            "z": 5.0,
-            "label": "floor",
-            "translation": {
-              "x": 0,
-              "y": 0,
-              "z": 2.5
-            }
-          },
-          {
-            "type": "box",
-            "x": 5.0,
-            "y": 150.0,
-            "z": 80.0,
-            "label": "wall-xn",
-            "translation": {
-              "x": -72.5,
-              "y": 0,
-              "z": 40.0
-            }
-          },
-          {
-            "type": "box",
-            "x": 5.0,
-            "y": 150.0,
-            "z": 80.0,
-            "label": "wall-xp",
-            "translation": {
-              "x": 72.5,
-              "y": 0,
-              "z": 40.0
-            }
-          },
-          {
-            "type": "box",
-            "x": 140.0,
-            "y": 5.0,
-            "z": 80.0,
-            "label": "wall-yn",
-            "translation": {
-              "x": 0,
-              "y": -72.5,
-              "z": 40.0
-            }
-          },
-          {
-            "type": "box",
-            "x": 140.0,
-            "y": 5.0,
-            "z": 80.0,
-            "label": "wall-yp",
-            "translation": {
-              "x": 0,
-              "y": 72.5,
-              "z": 40.0
-            }
-          }
-        ]
+        "world": "sim-world",
+        "usd_path": "${packages.archive.kazam-mower-urdf}/kazam_mower.urdf",
+        "prim_path": "/World/mower",
+        "urdf_fix_base": true,
+        "joint_names": [
+          "base_x_joint",
+          "base_y_joint",
+          "base_yaw_joint"
+        ],
+        "end_effector_prim": "/World/mower/base_link",
+        "visual_models": true
       }
     },
     {
-      "name": "pick-arm",
-      "api": "rdk:component:arm",
-      "model": "viam-labs:isaac-sim:arm",
-      "frame": {
-        "parent": "world"
-      },
+      "name": "mower-base",
+      "api": "rdk:component:base",
+      "model": "viam-labs:isaac-sim:base",
+      "depends_on": [
+        "mower-joints"
+      ],
       "attributes": {
         "world": "sim-world",
-        "asset": "lite6",
-        "max_joint_deg_s": 30,
-        "max_joint_deg_s2": 60,
-        "end_effector_prim": "/World/pick_arm/gripper/uflite_gripper_link"
+        "prim_path": "/World/mower",
+        "planar_joints": [
+          "base_x_joint",
+          "base_y_joint",
+          "base_yaw_joint"
+        ],
+        "max_linear_mps": 1.5,
+        "max_angular_rps": 1.0
       }
     },
     {
-      "name": "pick-gripper",
-      "api": "rdk:component:gripper",
-      "model": "viam-labs:isaac-sim:gripper",
+      "name": "odometry",
+      "api": "rdk:component:movement_sensor",
+      "model": "viam-labs:isaac-sim:movement_sensor",
+      "depends_on": [
+        "mower-joints"
+      ],
+      "attributes": {
+        "world": "sim-world",
+        "prim_path": "/World/mower/base_link",
+        "velocity_frame": "base"
+      }
+    },
+    {
+      "name": "eye-left",
+      "api": "rdk:component:camera",
+      "model": "viam-labs:isaac-sim:camera",
+      "depends_on": [
+        "mower-joints"
+      ],
       "frame": {
-        "parent": "pick-arm",
+        "parent": "mower-joints",
         "translation": {
-          "x": 0,
-          "y": 0,
-          "z": 83.6
+          "x": 2300,
+          "y": 585,
+          "z": 1065
+        },
+        "orientation": {
+          "type": "ov_degrees",
+          "value": {
+            "x": 0.9063,
+            "y": 0,
+            "z": -0.4226,
+            "th": -90
+          }
         }
       },
       "attributes": {
         "world": "sim-world",
-        "arm": "pick-arm",
-        "asset": "lite6_gripper",
-        "jaw_layout": "wide",
-        "sensorless": true,
-        "grab_timeout_sec": 20
+        "parent_prim": "/World/mower/base_link",
+        "width": 640,
+        "height": 360
+      }
+    },
+    {
+      "name": "eye-right",
+      "api": "rdk:component:camera",
+      "model": "viam-labs:isaac-sim:camera",
+      "depends_on": [
+        "mower-joints"
+      ],
+      "frame": {
+        "parent": "mower-joints",
+        "translation": {
+          "x": 2300,
+          "y": -585,
+          "z": 1065
+        },
+        "orientation": {
+          "type": "ov_degrees",
+          "value": {
+            "x": 0.9063,
+            "y": 0,
+            "z": -0.4226,
+            "th": -90
+          }
+        }
+      },
+      "attributes": {
+        "world": "sim-world",
+        "parent_prim": "/World/mower/base_link",
+        "width": 640,
+        "height": 360
       }
     },
     {
@@ -275,20 +390,56 @@
       "frame": {
         "parent": "world",
         "translation": {
-          "x": 650,
-          "y": 420,
-          "z": 820
+          "x": -4000,
+          "y": -17000,
+          "z": 11000
         }
       },
       "attributes": {
         "world": "sim-world",
         "target": [
-          0.27,
-          -0.05,
-          0.0
+          7.0,
+          -2.2,
+          0.3
         ],
         "width": 1280,
         "height": 720
+      }
+    },
+    {
+      "name": "trim-arm",
+      "api": "rdk:component:arm",
+      "model": "viam-labs:isaac-sim:arm",
+      "depends_on": [
+        "mower-joints"
+      ],
+      "frame": {
+        "parent": "mower-joints",
+        "translation": {
+          "x": 640.0,
+          "y": -400.0,
+          "z": 1395.5
+        }
+      },
+      "attributes": {
+        "world": "sim-world",
+        "asset": "ur20",
+        "mount_prim": "/World/mower/arm_mount",
+        "mount_position": [
+          0,
+          0,
+          0
+        ],
+        "max_joint_deg_s": 60,
+        "max_joint_deg_s2": 120,
+        "initial_joint_positions_deg": [
+          -60.0,
+          0.0,
+          170.0,
+          60.0,
+          0.0,
+          0.0
+        ]
       }
     }
   ],
@@ -304,9 +455,15 @@
       "model": "hackathons:kazam:simjam-test",
       "attributes": {
         "world": "sim-world",
-        "arm": "pick-arm",
-        "gripper": "pick-gripper"
+        "base": "mower-base",
+        "odometry": "odometry",
+        "arm": "trim-arm"
       }
+    }
+  ],
+  "fragments": [
+    {
+      "id": "7cd2adb4-38a7-431b-a511-70176b5d9ede"
     }
   ]
 }
