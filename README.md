@@ -1,6 +1,5 @@
 # Kazam: an autonomous estate mower that stops for children, clears the way, and trims the edge
 
-> [!IMPORTANT]
 > **All of our videos are in the [`Videos/`](Videos/) folder.** Start with
 > [`Videos/01-full-run-chase-cam-with-captions.mp4`](Videos/01-full-run-chase-cam-with-captions.mp4): one complete
 > passing test run on the live machine (about four minutes, sped up to a 1:34 video), with a caption for each step.
