@@ -55,6 +55,18 @@ ended up, how far that is from the bin centre, and `run_time_s`.
 The task is `run_task` in [`src/models/simjam_test.py`](src/models/simjam_test.py); the placement area, bin
 size and approach heights are service attributes with defaults (see `DEFAULTS` at the top of that file).
 
+## Verified runs
+
+Live on the cloud sandbox (Isaac Sim, `viam-labs:isaac-sim` 0.0.7-rc6), December 11, 2026:
+
+| Seed | Block at (mm) | Yaw | Result | Landed from bin centre | Run time |
+| --- | --- | --- | --- | --- | --- |
+| 864377 | (248, 103) | -28 deg | passed | 9 mm | 15.7 s |
+| 457505 | (227, 148) | 14 deg | passed | 8 mm | 13.7 s |
+| 260370 | (213, 89) | -22 deg | passed | 9 mm | 15.4 s |
+
+Replay any of them with `{"command": "reset", "seed": <seed>}` and then `{"command": "run"}`.
+
 ## What can go wrong
 
 - **`run` says it can't find `pick_block`, or resources show errors right after starting**: Isaac is still
