@@ -43,7 +43,7 @@ else:
     _ESTATE_ERROR = None
 
 HACKATHONS_ORG = "6d6c7293-bc67-43e4-9c8b-31c76aac27d3"
-ROBOT_FILE = {"name": "kazam-mower-urdf", "version": "0.0.1", "urdf": "kazam_mower.urdf"}
+ROBOT_FILE = {"name": "kazam-mower-urdf", "version": "0.0.2", "urdf": "kazam_mower.urdf"}
 ISAAC_VERSION = "0.0.7-rc6"
 # The organisation's fragment that keeps a cloud simulation from idling out.
 KEEP_SIM_RUNNING = "7cd2adb4-38a7-431b-a511-70176b5d9ede"

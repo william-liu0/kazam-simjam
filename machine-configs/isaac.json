@@ -19,13 +19,13 @@
       "name": "kazam-mower-urdf",
       "package": "6d6c7293-bc67-43e4-9c8b-31c76aac27d3/kazam-mower-urdf",
       "type": "archive",
-      "version": "0.0.1"
+      "version": "0.0.2"
     },
     {
       "name": "kazam-estate-assets",
       "package": "6d6c7293-bc67-43e4-9c8b-31c76aac27d3/kazam-estate-assets",
       "type": "archive",
-      "version": "0.0.3"
+      "version": "0.0.4"
     }
   ],
   "components": [

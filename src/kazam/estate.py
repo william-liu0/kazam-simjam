@@ -14,7 +14,7 @@ from . import scene as S
 
 # ---- the asset package ----
 ASSET_PACKAGE = "kazam-estate-assets"
-ASSET_VERSION = "0.0.3"
+ASSET_VERSION = "0.0.4"
 
 
 def asset_path(filename: str) -> str:

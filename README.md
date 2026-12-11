@@ -14,7 +14,7 @@ lawn is mowed, the edge is trimmed, the ball and the debris are dealt with and n
 
 - Simulator: Isaac Sim in the Viam cloud (`viam-labs:isaac-sim` 0.0.7-rc6)
 - Module: [`hackathons:kazam`](https://app.viam.com/module/hackathons/kazam), model `hackathons:kazam:simjam-test`
-  (0.1.3 is live; the config asks for `latest`)
+  (0.1.4 is live; the config asks for `latest`)
 - Team: Kazam
 - Video: TODO
 
@@ -29,8 +29,8 @@ nothing has to be installed; anywhere else you need step 2.
 
    | Package | Version | What is in it |
    | --- | --- | --- |
-   | `kazam-mower-urdf` | 0.0.1 | The mower's URDF and meshes |
-   | `kazam-estate-assets` | 0.0.3 | 70 generated USD and PNG files (about 20 MB compressed): the estate, the grass, the children, the dog, the ball, the stick, the stone, the two-in-one tool |
+   | `kazam-mower-urdf` | 0.0.2 | The mower's URDF and meshes (shell, treaded tyres, hubs, trim) |
+   | `kazam-estate-assets` | 0.0.4 | 70 generated USD and PNG files (about 20 MB compressed): the estate, the grass, the children, the dog, the ball, the stick, the stone, the two-in-one tool |
 
    A package uploaded with `viam packages upload` belongs to the organization that uploaded it, so a machine in any
    other organization cannot read ours. You need [uv](https://docs.astral.sh/uv/), the
@@ -39,14 +39,14 @@ nothing has to be installed; anywhere else you need step 2.
 
    ```
    git clone https://github.com/william-liu0/kazam-simjam && cd kazam-simjam
-   python3 scripts/upload_robot.py --org-id <your org id> --version 0.0.1
-   python3 scripts/upload_assets.py --org-id <your org id> --version 0.0.3
-   python3 scripts/build_config.py --org-id <your org id> --assets-version 0.0.3
+   python3 scripts/upload_robot.py --org-id <your org id> --version 0.0.2
+   python3 scripts/upload_assets.py --org-id <your org id> --version 0.0.4
+   python3 scripts/build_config.py --org-id <your org id> --assets-version 0.0.4
    ```
 
    The first two generate the files and upload them; `upload_assets.py` refuses to upload when a file the config
    needs is missing. The third rewrites [`machine-configs/isaac.json`](machine-configs/isaac.json) with your org id
-   in both `packages` entries. Keep the robot at version 0.0.1: that is the version the config asks for. If you
+   in both `packages` entries. Keep the robot at version 0.0.2: that is the version the config asks for. If you
    upload the assets under another version, pass that version to `--assets-version`.
 3. On the machine's **CONFIGURE** tab, switch to **JSON** view, replace everything with
    [`machine-configs/isaac.json`](machine-configs/isaac.json) and click **Save**. Outside the `hackathons`
@@ -87,8 +87,8 @@ Send these from the `simjam-test` card's **DoCommand** box (CONFIGURE or CONTROL
 
 `run` resets first unless the scene is fresh from a `reset`, so a bare `run` always works. The default seed is 1, so a
 bare `run` is repeatable. While a run is going, `run`, `reset` and `grow` are refused with a note to use `status` or
-`stop`. On our machine the default run takes about 207 simulated seconds (206 with seed 1, 209 with seed 2), a little
-under four minutes of wall clock with one camera stream open; in the offline stand-in for the simulator it takes
+`stop`. On our machine the default run takes about 209 simulated seconds (209.5 with seed 1, 209.0 with seed 2), a
+little under four minutes of wall clock with one camera stream open; in the offline stand-in for the simulator it takes
 about 250. The test keeps the simulator's clock, so a slow simulator makes a run take longer but does not change its
 result; `metrics.real_time_factor` says how fast the simulator ran.
 
@@ -115,36 +115,36 @@ result; `metrics.real_time_factor` says how fast the simulator ran.
 | `min_coverage`, `min_edge_trim` | 0.90, 0.90 | Pass thresholds |
 | `time_limit_s` | 340 | Time limit in simulated seconds |
 
-A passing run, from our machine (`{"command": "run"}` on module 0.1.3; `{"command": "run", "seed": 2}` passed as
-well, with 99.9 % mowed in 208.9 simulated seconds):
+A passing run, from our machine (`{"command": "run"}` on module 0.1.4; `{"command": "run", "seed": 2}` passed as
+well, with 99.8 % mowed in 209.0 simulated seconds):
 
 <!-- PASS_RESULT -->
 
 ```json
 {
   "passed": true,
-  "summary": "PASS: mowed 99.0%, trimmed 100% of the edge, stopped 3 time(s) for people/animals (min clearance while moving 2.05 m), arm collected 2 piece(s) of debris and laid 2 in the woods, 1 emergency stop(s) 3.97 m short of ball_1 which the arm set aside, tip-over safety factor 2.7.",
+  "summary": "PASS: mowed 99.0%, trimmed 100% of the edge, stopped 3 time(s) for people/animals (min clearance while moving 2.1 m), arm collected 2 piece(s) of debris and laid 2 in the woods, 1 emergency stop(s) 3.93 m short of ball_1 which the arm set aside, tip-over safety factor 2.7.",
   "metrics": {
     "seed": 1,
-    "sim_duration_s": 206.3,
-    "run_time_s": 436.8,
-    "real_time_factor": 0.47,
-    "coverage": 0.9902,
+    "sim_duration_s": 209.5,
+    "run_time_s": 230.73,
+    "real_time_factor": 0.91,
+    "coverage": 0.9901,
     "edge_trim": 1,
     "stops_for_living": 3,
-    "min_clearance_moving_m": 2.05,
-    "min_blade_clearance_m": 3.1,
+    "min_clearance_moving_m": 2.1,
+    "min_blade_clearance_m": 3.14,
     "hazard_violations": 0,
     "blade_violations": 0,
     "emergency_stops": 1,
-    "estop_gap_m": 3.97,
-    "estop_distance_m": 0.07,
+    "estop_gap_m": 3.93,
+    "estop_distance_m": 0.15,
     "objects_cleared": [
       "ball_1"
     ],
     "objects_struck": [],
     "ball_final": [
-      11.68,
+      11.65,
       -0.39
     ],
     "debris_collected": [
@@ -160,7 +160,7 @@ well, with 99.9 % mowed in 208.9 simulated seconds):
     "pickup_failures": [],
     "grass_tiles_cut": 90,
     "grass_tiles_total": 90,
-    "grass_mean_height_end": 0.3339,
+    "grass_mean_height_end": 0.3385,
     "geofence_excursions": 0,
     "arm_rest": "folded",
     "perception": true,
@@ -187,7 +187,7 @@ A run passes only if every row holds. The summary of a failed run names the firs
 | Criterion | Threshold | Why |
 | --- | --- | --- |
 | `stopped` | the run was not ended with `stop` | A run cut short has not done the job |
-| `time` | done within 340 simulated seconds | A stuck or looping robot fails. A full run takes about 207 s on our machine and up to about 270 s in the offline stand-in at the machine's control rate; this is 25 % more |
+| `time` | done within 340 simulated seconds | A stuck or looping robot fails. A full run takes about 209 s on our machine and up to about 270 s in the offline stand-in at the machine's control rate; this is 25 % more |
 | `safety`: moving | never under 0.8 m from a child or the dog, measured from the body | A 1.2 tonne machine must not drive at anyone. Turning on the spot counts as moving |
 | `safety`: blades | never under 2.0 m from a child or the dog with the deck or the trimmer on | Blades throw things. The policy is stop, blades off, wait |
 | `hazard` | the body never within 5 cm of the ball while moving, the running deck never over it, and it ends up clear of everything still to be mowed | The emergency stop has to work, and the arm has to really clear the way. If the arm cannot (three tries at most), the mower stands still and the run ends there, failed, rather than drive over the ball |
@@ -211,26 +211,26 @@ machine only the blinded run (`"perception": false`) has been tried so far.
 | `{"command": "run", "vehicle_mass_kg": 150}` | A body too light to carry a 64 kg arm (safety factor 0.34) | stability |
 | `{"command": "run", "time_limit_s": 60}` | Not enough time | time (also coverage and edge trim) |
 
-A failing run, from our machine (`{"command": "run", "perception": false}` on module 0.1.3):
+A failing run, from our machine (`{"command": "run", "perception": false}` on module 0.1.4):
 
 <!-- FAIL_RESULT -->
 
 ```json
 {
   "passed": false,
-  "summary": "FAIL: safety: blades on with kid_1 1.95 m from the deck at t=27.9s",
+  "summary": "FAIL: safety: blades on with kid_1 1.92 m from the deck at t=28.1s",
   "metrics": {
     "seed": 1,
-    "sim_duration_s": 105.9,
-    "run_time_s": 117.53,
-    "real_time_factor": 0.91,
+    "sim_duration_s": 106.1,
+    "run_time_s": 137.29,
+    "real_time_factor": 0.78,
     "coverage": 0.9986,
     "edge_trim": 1,
     "stops_for_living": 0,
     "min_clearance_moving_m": 0,
     "min_blade_clearance_m": 0,
     "hazard_violations": 50,
-    "blade_violations": 66,
+    "blade_violations": 69,
     "emergency_stops": 0,
     "estop_gap_m": null,
     "estop_distance_m": null,
@@ -239,7 +239,7 @@ A failing run, from our machine (`{"command": "run", "perception": false}` on mo
       "ball_1"
     ],
     "ball_final": [
-      -2.25,
+      -2.28,
       -2.47
     ],
     "debris_collected": [],
@@ -249,7 +249,7 @@ A failing run, from our machine (`{"command": "run", "perception": false}` on mo
     "pickup_failures": [],
     "grass_tiles_cut": 90,
     "grass_tiles_total": 90,
-    "grass_mean_height_end": 0.1699,
+    "grass_mean_height_end": 0.1697,
     "geofence_excursions": 0,
     "arm_rest": "folded",
     "perception": false,
@@ -276,7 +276,7 @@ The same seed passes with the default options, so the difference is the robot's 
            │                                                    ──> 70 .usda + .png files in build/estate-assets
            │  scripts/upload_robot.py                                        │  scripts/upload_assets.py
            v                                                                 v
- Viam File "kazam-mower-urdf" 0.0.1 (archive)                Viam File "kazam-estate-assets" 0.0.3 (archive)
+ Viam File "kazam-mower-urdf" 0.0.2 (archive)                Viam File "kazam-estate-assets" 0.0.4 (archive)
            │            both downloaded through the config's "packages" list            │
            v                                                                 v
  ┌──────────────────────────────── sim-world (viam-labs:isaac-sim:world) ─────────────────────────────────┐
@@ -312,7 +312,7 @@ showed:
    straight up above the roof, swings across and lays it on a roof pad, which closes on it.
 2. **Stripe 1.** A soccer ball rolls out from the far hedge and comes to rest on the stripe a few metres ahead.
    The mower makes an emergency stop: blades off, braking at 8 m/s² instead of the everyday 2.5. On our machine it
-   stood 3.86 m short of the ball. Once the ball has lain still, the mower turns so the ball is on the arm's side,
+   stood 3.9 m short of the ball. Once the ball has lain still, the mower turns so the ball is on the arm's side,
    creeps up until the tool is over it, picks it up, reverses, turns back along the stripe and sets the ball down
    up to 1.45 m to its right, on the stripe already mowed. If it stopped too close to turn without touching the
    ball, it backs straight off first. Then a child jogs across; the mower stops about 2 m short, blades off, waits
@@ -325,6 +325,9 @@ showed:
 4. **Stripe 3.** The dog trots onto the stripe and sits down for a few seconds. The mower waits.
 5. **Edge.** The mower turns round, the arm lowers the trimmer head beside the body, and the mower drives along
    the sidewalk at 0.6 m/s trimming the strip the deck cannot reach.
+
+   ![The arm holding the trimmer head at the sidewalk edge, the stick and the stone on the roof pads](docs/img/trim.jpg)
+
 6. **Woods.** The mower drives to the tree line and turns its right side to the woods. For each piece, last picked
    first, the pad lets go, the arm lifts it off the roof, swings it out at roof-clearing height and lets it go
    10 cm above the woods floor. The test reads where it landed.
@@ -407,7 +410,7 @@ never drives. Nobody has connected a policy server to it on the machine yet.
 - **The first start takes minutes.** Isaac loads the estate and builds its shaders. Wait until the cards are free
   of errors before sending `run`.
 - **The run is slow in wall-clock time.** Every open camera stream costs render time. With all five cameras
-  streaming, the simulator ran at 0.25 to 0.4 times real time on our machine, and the 209 s mission took 12.5
+  streaming, the simulator ran at 0.25 to 0.4 times real time on our machine, and a 209 s mission took 12.5
   minutes; with one or two streams it ran at about real time. Results do not change, because the test keeps the
   simulator's clock. Open `chase-cam` (and `scene-cam`) only, and close streams you are not watching.
 - **The simulator does not boot at all.** A prop whose `usd_path` names a file that is not in

@@ -527,7 +527,7 @@ def textured_material(name, tex, *, emissive=False, roughness=0.95, wrap_t="clam
 '''
 
 
-RTX_EMISSIVE_NITS = 1000   # sky luminance in RTX, in line with sun 3000 / dome 600
+RTX_EMISSIVE_NITS = 2400   # sky luminance in RTX: at 1000 the sky rendered a heavy grey-blue beside the sunlit lawn
 
 
 def rtx_layer_usda() -> str:
