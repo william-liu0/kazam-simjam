@@ -331,9 +331,9 @@
       "frame": {
         "parent": "mower-joints",
         "translation": {
-          "x": 2300,
+          "x": 2560,
           "y": 585,
-          "z": 1065
+          "z": 1000
         },
         "orientation": {
           "type": "ov_degrees",
@@ -362,9 +362,9 @@
       "frame": {
         "parent": "mower-joints",
         "translation": {
-          "x": 2300,
+          "x": 2560,
           "y": -585,
-          "z": 1065
+          "z": 1000
         },
         "orientation": {
           "type": "ov_degrees",
@@ -441,6 +441,37 @@
           0.0
         ]
       }
+    },
+    {
+      "name": "trim-tool",
+      "api": "rdk:component:gripper",
+      "model": "viam-labs:isaac-sim:gripper",
+      "depends_on": [
+        "trim-arm"
+      ],
+      "frame": {
+        "parent": "trim-arm",
+        "translation": {
+          "x": 0,
+          "y": 0,
+          "z": 250
+        }
+      },
+      "attributes": {
+        "world": "sim-world",
+        "arm": "trim-arm",
+        "asset": "suction",
+        "suction_backend": "weld",
+        "local_position": [
+          0,
+          0,
+          0
+        ],
+        "cup_height_m": 0.25,
+        "cup_radius_m": 0.03,
+        "reach_m": 0.13,
+        "max_payload_kg": 5.0
+      }
     }
   ],
   "services": [
@@ -457,7 +488,8 @@
         "world": "sim-world",
         "base": "mower-base",
         "odometry": "odometry",
-        "arm": "trim-arm"
+        "arm": "trim-arm",
+        "tool": "trim-tool"
       }
     }
   ],

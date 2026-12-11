@@ -26,6 +26,7 @@ KEEP_SIM_RUNNING = "7cd2adb4-38a7-431b-a511-70176b5d9ede"
 
 # UR20 joint angles in degrees: folded flat over the roof, and holding the trimmer head beside the body.
 STOW_DEG = [-60.0, 0.0, 170.0, 60.0, 0.0, 0.0]
+TOOL = "trim-tool"
 
 
 def fixed_box(d: dict) -> dict:
@@ -53,7 +54,7 @@ def eye(name: str, y_mm: float) -> dict:
     return {
         "name": name, "api": "rdk:component:camera", "model": "viam-labs:isaac-sim:camera",
         "depends_on": ["mower-joints"],
-        "frame": {"parent": "mower-joints", "translation": {"x": 2300, "y": y_mm, "z": 1065},
+        "frame": {"parent": "mower-joints", "translation": {"x": 2560, "y": y_mm, "z": 1000},
                   "orientation": {"type": "ov_degrees",
                                   "value": {"x": round(math.cos(pitch), 4), "y": 0, "z": round(-math.sin(pitch), 4), "th": -90}}},
         "attributes": {"world": scene.WORLD, "parent_prim": "/World/mower/base_link", "width": 640, "height": 360},
@@ -94,9 +95,19 @@ def build(arm: bool = True) -> dict:
              "attributes": {"world": scene.WORLD, "asset": "ur20", "mount_prim": "/World/mower/arm_mount",
                             "mount_position": [0, 0, 0], "max_joint_deg_s": 60, "max_joint_deg_s2": 120,
                             "initial_joint_positions_deg": STOW_DEG}})
+        # A vacuum nozzle on the flange: 0.25 m long, so its tip is the trimmer / pickup point.
+        # The "weld" backend attaches the nearest loose prop under the tip, up to reach_m below it.
+        components.append(
+            {"name": TOOL, "api": "rdk:component:gripper", "model": "viam-labs:isaac-sim:gripper",
+             "depends_on": [scene.ARM],
+             "frame": {"parent": scene.ARM, "translation": {"x": 0, "y": 0, "z": 250}},
+             "attributes": {"world": scene.WORLD, "arm": scene.ARM, "asset": "suction",
+                            "suction_backend": "weld", "local_position": [0, 0, 0],
+                            "cup_height_m": 0.25, "cup_radius_m": 0.03, "reach_m": 0.13, "max_payload_kg": 5.0}})
     test_attrs = {"world": scene.WORLD, "base": scene.BASE, "odometry": scene.ODOMETRY}
     if arm:
         test_attrs["arm"] = scene.ARM
+        test_attrs["tool"] = TOOL
     return {
         "modules": [
             {"type": "registry", "name": "viam-labs_isaac-sim", "module_id": "viam-labs:isaac-sim",
