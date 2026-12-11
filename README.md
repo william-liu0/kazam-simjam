@@ -3,8 +3,8 @@
 > [!IMPORTANT]
 > **All of our videos are in the [`Videos/`](Videos/) folder.** Start with
 > [`Videos/01-full-run-chase-cam-with-captions.mp4`](Videos/01-full-run-chase-cam-with-captions.mp4): one complete
-> passing test run on the live machine in 1 minute 34 seconds, with a caption for each step. The folder holds only
-> two videos, each from a different camera, so nothing in it repeats. See [Watch it](#watch-it-every-video-is-in-videos).
+> passing test run on the live machine (about four minutes, sped up to a 1:34 video), with a caption for each step.
+> The folder holds only two videos, each from a different camera, so nothing in it repeats. See [Watch it](#watch-it-every-video-is-in-videos).
 
 A car-sized [Kazam](https://kazamrobotics.com) commercial mower mows the front lawn of a country estate in NVIDIA Isaac
 Sim. A Georgian mansion stands behind the lawn, with a fountain, flagstone paths, hedges, an iron fence and woods on
@@ -57,8 +57,9 @@ like before you start one, watch
 2. In the `simjam-test` card's **DoCommand** box, send `{"command": "run", "wait": false}`. It answers at once with
    `{"started": true}`.
 3. Send `{"command": "status"}` as often as you like. While the run is going it gives the phase and the coverage so
-   far. When the run is over (four to six minutes, depending on how many camera streams are open) it gives
-   `passed`, `summary` and `metrics`. A plain `{"command": "run"}` works too; it answers only when the run is over.
+   far. When the run is over (a little under four minutes with only `chase-cam` open, up to about 12 minutes with all
+   five camera streams open) it gives `passed`, `summary` and `metrics`. A plain `{"command": "run"}` works too; it
+   answers only when the run is over.
 4. To see the test fail, send `{"command": "run", "perception": false, "wait": false}` (about two and a half
    minutes). The next `run` puts the scene back by itself; so does `{"command": "reset"}`.
 
@@ -538,7 +539,7 @@ ignored too.
 | Generate and upload the robot | `python3 scripts/upload_robot.py --org-id <org id> --version 0.0.N` (add `--dry-run` to skip the upload) |
 | Save a JSON file as a machine part's config (the viam CLI has no command for it; uses its login) | `uv run --with viam-sdk python scripts/push_config.py <part id> machine-configs/isaac.json` (add `--dry-run` to save the old config aside and write nothing) |
 | Save one camera frame to a file | `scripts/grab_frame.sh <part id> chase-cam /tmp/chase` (writes `/tmp/chase.jpg`) |
-| Publish a version | `viam module build start --version 0.1.N --from-source --wait` |
+| Publish a version | `viam module build start --version 0.1.N --from-source --wait` (the machine config pins one version: to use the new one, set `KAZAM_VERSION` in `scripts/build_config.py`, run that script again and save the config) |
 | Hot reload onto one machine | `viam module reload --part-id <part id>` |
 | Restart the simulator after changing props | `viam module restart --part-id <part id> --id viam-labs:isaac-sim` |
 | Build locally | `./setup.sh && ./build.sh` |
