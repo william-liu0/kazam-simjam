@@ -1,4 +1,5 @@
 import asyncio
+import math
 import os
 import sys
 
@@ -216,3 +217,55 @@ def test_a_stick_beside_the_deck_is_not_mowed_when_the_mower_drifts_a_few_centim
         pose = (stick["x"] - 1.0, -drift, 0.0)
         d = G.rect_dist_segment(pose, DECK_X, DECK_HALF_W, stick["x"], stick["y"], stick["yaw"], stick["half_len"])
         assert d > stick["rad"], (drift, d)
+
+
+# The arm poses differ in the shoulder lift (j1); the shoulder pan (j0) moves with the pickup's pan correction.
+POSE_BY_J1 = {28.9: "trim", 4.0: "hover", -71.4: "lift", -80.5: "over", -73.2: "drop", 0.0: "stow"}
+
+
+def pose_names(moves):
+    return [POSE_BY_J1.get(round(q[1], 1), "?") for q in moves]
+
+
+def test_a_carried_piece_goes_up_before_it_swings_over_the_roof():
+    """Swinging a stick straight from beside the body to the tray dragged it across the shell on the live machine
+    and jammed the wrist. Every pickup has to lift first, swing above the roof, then lower onto the tray."""
+    sim = FakeSim(has_arm=True, has_tool=True)
+    r = run(1, sim=sim, actors=False)
+    assert r["passed"], r["summary"]
+    names = pose_names(sim.arm_moves)
+    carry = ["hover", "trim", "hover", "lift", "over", "drop", "over", "stow"]
+    starts = [i for i in range(len(names)) if names[i:i + len(carry)] == carry]
+    assert len(starts) == 2, names                               # once for the stick, once for the stone
+    assert "?" not in names, names
+
+
+class CarryJams(FakeSim):
+    """The first carry jams on the way up, the way a snagged stick did on the live machine. The tool must still let
+    go, or the piece stays stuck on it and blocks every later arm move (and the edge never gets trimmed)."""
+
+    jammed = False
+
+    async def move_arm(self, joints_deg):
+        if not self.jammed and self.held and round(joints_deg[1], 1) == -71.4:
+            self.jammed = True
+            raise TimeoutError("arm trim-arm did not reach target within 30.0s (stuck joints: j4)")
+        await super().move_arm(joints_deg)
+
+    async def release(self):
+        name, jam = self.held, self.jammed and self.calls.get("release", 0) == 0
+        await super().release()
+        if name and jam:                                          # the jammed piece drops back beside the mower
+            c, s = math.cos(self.yaw), math.sin(self.yaw)
+            self.props[name]["position"] = [self.x + c * 0.64 + s * 1.30, self.y + s * 0.64 - c * 1.30, 0.02]
+
+
+def test_a_carry_that_jams_still_lets_go_and_the_run_goes_on():
+    sim = CarryJams(has_arm=True, has_tool=True)
+    r = run(1, sim=sim)
+    m = r["metrics"]
+    assert sim.jammed and sim.held is None, m["timeline"]
+    assert sim.calls["release"] == sim.calls["grab"] == 2, sim.calls          # every grab is let go
+    assert "stick_1" in m["pickup_failures"] and "stone_1" in m["debris_collected"], m["timeline"]
+    assert "stuck joints" in m["arm_error"]
+    assert m["debris_mowed_over"] == 0 and m["edge_trim"] >= 0.9, m["timeline"]

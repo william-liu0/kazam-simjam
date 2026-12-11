@@ -127,8 +127,8 @@ The same seed passes with perception on, so the difference is the robot's behavi
 One run, in order:
 
 1. **Stripe 0.** The mower drives 13 m at 1.2 m/s with its 78-inch deck on. A stick lies beside this stripe, in a
-   wheel track of the next one. The mower stops with the arm's tool over it, the arm picks it up and drops it in
-   the roof tray.
+   wheel track of the next one. The mower stops with the arm's tool over it. The arm picks the stick up, lifts it
+   straight up above the roof, swings it over the roof tray and lowers it in.
 2. **Stripe 1.** A child jogs across from the far side. The mower stops about 2 m short, blades off, waits until the
    child is 3 m clear for a second, and goes on.
 3. **Stripe 2.** A second child crosses from the sidewalk; the mower stops again. Then the arm picks up a stone.
@@ -149,10 +149,12 @@ What is real and what is stood in for:
   things inside its sensor range (12 m) and only 0.3 s after they come into range. The grading always uses the
   true positions. The eye cameras are real Isaac cameras, but no vision model runs on them yet (see the VLA hook).
 - **The arm, the pickup and the trimming are physical.** The UR20 is Isaac's own model, mounted on the mower's
-  roof; the test moves it between four joint poses that were checked on the machine (stow, hover, pick or trim,
-  drop). The nozzle attaches whichever loose prop is under its tip, and the test confirms a pickup by reading the
-  prop's height on the roof from the simulator. The base stops within a few centimetres of the pick point and the
-  arm's shoulder turns to take up the rest.
+  roof; the test moves it between six joint poses that were checked on the machine (stow, hover, pick or trim,
+  lift, over the tray, drop). The nozzle attaches whichever loose prop is under its tip, and the test confirms a
+  pickup by reading the prop's height on the roof from the simulator. The base stops within a few centimetres of
+  the pick point and the arm's shoulder turns to take up the rest. A carried piece goes up before it goes across:
+  swung straight from the side to the tray, the stick caught on the body and jammed the wrist. If a move fails
+  while the tool holds something, the tool lets go, so a stuck piece cannot block the arm for the rest of the run.
 - **The base rides on three virtual joints** (x, y, yaw), the pattern `viam-labs:isaac-sim` uses for mobile
   manipulators. It keeps the moving robot in Viam's frame system. The wheels are drawn but do not carry the
   machine, so the simulator cannot show it slipping or tipping.

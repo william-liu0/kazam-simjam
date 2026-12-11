@@ -56,10 +56,14 @@ DEFAULTS = {
     "time_limit_s": 240.0,
     "settle_s": 1.0,
     # UR20 joint angles in degrees, verified on the live machine. In the trim / pick pose the tool tip is at
-    # TRIM_TOOL beside the body, 0.12 m above the ground; hover is the same spot 0.45 m up; drop is over the roof.
+    # TRIM_TOOL beside the body, 0.12 m above the ground; hover is the same spot 0.45 m up. A carried piece goes
+    # lift (same spot, 0.50 m above the roof) -> over (above the tray, same height) -> drop (0.25 m above the
+    # tray). In every pose j2 + j3 + j4 = 90 and j5 = 90, so the tool points straight down the whole way.
     "trim_joints_deg": [76.3, 28.9, 42.7, 18.4, 90.0, -23.7],
     "hover_joints_deg": [76.3, 4.0, 76.1, 9.9, 90.0, -23.7],
-    "drop_joints_deg": [-50.5, -69.4, 111.6, 47.8, 90.0, -25.5],
+    "lift_joints_deg": [76.3, -71.4, 84.4, 77.0, 90.0, -23.7],
+    "over_joints_deg": [-50.5, -80.5, 96.3, 74.3, 90.0, -25.5],
+    "drop_joints_deg": [-50.5, -73.2, 108.6, 54.6, 90.0, -25.5],
     "stow_joints_deg": [-60.0, 0.0, 170.0, 60.0, 0.0, 0.0],
     "pickup": True,
     "pick_window_m": 0.20,
@@ -390,11 +394,31 @@ class Mission:
                 self._log(f"trimmer head is at ({lx:.2f}, {ly:.2f}) in the body frame, not at {TRIM_TOOL}")
         self.trim_ready = True
 
+    def _joints(self, key: str, pan_deg: float = 0.0) -> List[float]:
+        q = [float(j) for j in self.cfg[key]]
+        q[0] += pan_deg
+        return q
+
+    async def _let_go(self, d: dict) -> bool:
+        """Open the tool, let the piece settle and say whether it is on the roof. A piece that is back on the lawn
+        is avoided from now on and graded where it lies."""
+        await self.sim.release()
+        await self.sim.sleep(0.6)
+        px, py, pz = await self.sim.get_prop(d["name"])
+        if pz > 0.8:
+            return True
+        d["x"], d["y"], d["half_len"], d["rad"] = px, py, 0.0, d["r"]
+        return False
+
     async def _pickup(self, d: dict) -> None:
-        """Lift one piece of debris into the roof tray. The base is already stopped."""
-        c = self.cfg
+        """Lift one piece of debris into the roof tray. The base is already stopped.
+
+        The carry path matters. Swung straight from beside the body to the tray, a carried stick drags across the
+        side of the shell, pushes the wrist back and the move times out (seen on the live machine). So the arm lifts
+        the piece clear of the roof first, swings over the tray at that height and only then lowers it. If anything
+        fails after a grab, the tool still lets go: a piece left stuck on it would jam every later arm move."""
         name = d["name"]
-        ok, pan = False, 0.0
+        ok, pan, held = False, 0.0, False
         try:
             d["picking"] = True
             self.pick_attempts += 1
@@ -402,28 +426,24 @@ class Mission:
             lx, _ly = G.to_local((x, y, yaw), d["x"], d["y"])
             # The base stops within a few centimetres; the shoulder pan takes up what is left along the stripe.
             radial = abs(TRIM_TOOL[1] - ARM_MOUNT[1])
-            pan = float(c["pan_sign"]) * math.degrees(math.asin(G.clamp((lx - TRIM_TOOL[0]) / radial, -0.35, 0.35)))
-            hover = [float(j) for j in c["hover_joints_deg"]]
-            pick = [float(j) for j in c["trim_joints_deg"]]
-            hover[0] += pan
-            pick[0] += pan
+            pan = float(self.cfg["pan_sign"]) * math.degrees(
+                math.asin(G.clamp((lx - TRIM_TOOL[0]) / radial, -0.35, 0.35)))
             self.trim_ready = False
-            await self.sim.move_arm(hover)
-            await self.sim.move_arm(pick)
-            grabbed = bool(await self.sim.grab())
-            await self.sim.move_arm(hover)
-            if grabbed:
-                await self.sim.move_arm([float(j) for j in c["drop_joints_deg"]])
-                await self.sim.release()
-                await self.sim.sleep(0.6)
-                px, py, pz = await self.sim.get_prop(name)
-                ok = pz > 0.8                                # it is on the roof, not back on the lawn
-                if not ok:                                   # it fell: avoid it and grade it where it lies now
-                    d["x"], d["y"], d["half_len"], d["rad"] = px, py, 0.0, d["r"]
+            await self.sim.move_arm(self._joints("hover_joints_deg", pan))
+            await self.sim.move_arm(self._joints("trim_joints_deg", pan))
+            held = bool(await self.sim.grab())
+            await self.sim.move_arm(self._joints("hover_joints_deg", pan))
+            if held:
+                await self.sim.move_arm(self._joints("lift_joints_deg", pan))   # straight up, clear of the roof
+                await self.sim.move_arm(self._joints("over_joints_deg"))        # across, above the tray
+                await self.sim.move_arm(self._joints("drop_joints_deg"))        # down onto the tray
         finally:
             self.arm_used = True
             try:
-                await self.sim.move_arm([float(j) for j in c["stow_joints_deg"]])
+                if held:
+                    ok = await self._let_go(d)
+                    await self.sim.move_arm(self._joints("over_joints_deg"))    # back up, clear of the tray
+                await self.sim.move_arm(self._joints("stow_joints_deg"))
             finally:
                 d["picking"] = False
                 if ok:
